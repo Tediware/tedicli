@@ -25,6 +25,9 @@ jobs:
         with:
           node-version: '22'
           registry-url: 'https://registry.npmjs.org'
+          # Off, as in ci.yml: setting up the cache runs the runner's npm 10 in
+          # this directory before the upgrade below, and devEngines refuses it.
+          package-manager-cache: false
 
       - name: Verify tag matches package.json version
         run: |
