@@ -23,12 +23,13 @@ const pkg = JSON.parse(readFileSync('package.json', 'utf8'))
 const failures = []
 const notes = []
 
-// 1. Produce the exact file set that `npm publish` would ship. We replicate the
-//    prepack steps (build + manifest) ourselves, then pack with --ignore-scripts
-//    so the JSON output isn't polluted by lifecycle script logging.
+// 1. Produce the exact file set that `npm publish` would ship. There is no
+//    prepack (.npmrc sets ignore-scripts), so run the same `release:build` step
+//    the release workflow runs before publishing, then pack. --ignore-scripts is
+//    repeated on the pack so the JSON output stays clean even under a config
+//    that turns scripts back on.
 console.log('• Building and computing the publishable file list...')
-run('npm run build')
-run('npx oclif manifest')
+run('npm run release:build')
 let files = []
 try {
   const out = run('npm pack --dry-run --json --ignore-scripts')

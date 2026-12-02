@@ -41,12 +41,15 @@ OIDC trusted publishing generally cannot create a brand-new package name, so do 
 first publish by hand. The user runs (from the repo root):
 
 ```
-npm publish --access public
+npm run release:build && npm publish --access public; npm run release:clean
 ```
 
-`prepack` builds and generates the manifest automatically; `publishConfig` in
-`package.json` sets `access: public`. Before they run it, suggest `/release-check`
-so the tarball is verified first.
+The repo's `.npmrc` sets `ignore-scripts`, so `npm publish` runs no `prepack`:
+`release:build` builds `dist/` and writes `oclif.manifest.json` first, and
+`release:clean` removes the manifest afterwards. A bare `npm publish` would ship
+whatever `dist/` exists and no manifest. `publishConfig` in `package.json` sets
+`access: public`. Before they run it, suggest `/release-check` so the tarball is
+verified first.
 
 > Note: do **not** add `--provenance` to this manual publish — provenance can only
 > be generated from CI, so it would fail locally. The automated release workflow

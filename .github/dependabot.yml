@@ -8,6 +8,10 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    # Dependabot's own equivalent of .npmrc's min-release-age=3: don't propose a
+    # version until it has been out three days. Security updates ignore this.
+    cooldown:
+      default-days: 3
     groups:
       # One PR per week for the routine noise; majors still arrive separately
       # so they get reviewed on their own.

@@ -28,24 +28,75 @@ the API rather than embedding platform logic or reference data in the client.
 ## Development
 
 Node.js 22 or newer. `.nvmrc` pins 22, the supported minimum, so development
-runs on the oldest Node users can have; CI also tests 24.
+runs on the oldest Node users can have; CI also tests 24. npm 11.10 or newer
+(see [below](#npm-1110-or-newer)); Node 22's bundled npm 10 is refused.
 
 ```bash
 npm install
+npm run hooks:install  # once per clone: turn on the pre-push audit gate
 npm run build          # compile TypeScript to dist/
 ./bin/run.js --help    # run the built CLI
 ./bin/dev.js --help    # run straight from TypeScript source (no build step)
 npm run lint           # type-check
-npm test               # run tests
+npm test               # build, then run tests
 ```
+
+### npm runs no scripts
+
+The repo's `.npmrc` sets `ignore-scripts=true`, so `npm install` and `npm ci`
+run no dependency's install scripts, and npm runs none of this package's own
+`pre*`/`post*` lifecycle scripts either. There are none to run: each step that
+used to be one is an explicit script.
+
+| Was | Now |
+| --- | --- |
+| `pretest` built `dist/` | `npm test` builds as part of the script itself |
+| `prepare` installed the git hooks | `npm run hooks:install`, once per clone |
+| `prepack` built and wrote `oclif.manifest.json` | `npm run release:build` |
+| `postpack` removed `oclif.manifest.json` | `npm run release:clean` |
+
+`npm run release:pack` does build, pack and clean in one go. A bare `npm pack`
+or `npm publish` now packs whatever `dist/` happens to exist and **no
+manifest**, so don't use them directly.
+
+The two dependencies with install scripts, `esbuild` (via `tsx`) and `fsevents`
+(optional, macOS only), work without them: esbuild's platform binary arrives as
+an optional dependency, and fsevents ships prebuilt.
+
+The same `.npmrc` sets `engine-strict` (an install on Node older than 22 fails
+rather than warns), `min-release-age=3`, `audit-level=high` and `fund=false`.
+
+`min-release-age=3` stops `npm install <pkg>`, `npm update` and `npm audit fix`
+from choosing a version published less than three days ago, the window in
+which a compromised release is usually caught and pulled. They pick an older
+version instead, or fail with `notarget` if only a newer one fits. `npm ci`
+installs the lockfile as-is and is unaffected. Dependabot gets the same three
+days from its `cooldown` setting in `.github/dependabot.yml`.
+
+### npm 11.10 or newer
+
+Only npm 11.10 and newer know `min-release-age`. Older npm, including the npm
+10 that ships with Node 22, skips it without a warning. So `package.json`
+declares `devEngines.packageManager` `npm >=11.10.0` with `onFail: error`, and an
+older npm refuses every command in this repo (`install`, `run`, `test`,
+`audit`, even `npx`) with `EBADDEVENGINES`. Upgrade once:
+
+```bash
+npm install -g npm@12   # works from inside the repo too; -g is not checked
+```
+
+CI and the release workflow install the same pinned npm major before anything
+else.
 
 ### Pre-push audit gate
 
-`npm install` runs the `prepare` script, which points this clone's
-`core.hooksPath` at the tracked `.githooks/` directory. Its `pre-push` hook runs
-`npm audit` and **blocks the push while any advisory is open**, at any severity,
-in runtime or dev dependencies. It also blocks if the audit cannot run (no
-`npm` on PATH, registry unreachable).
+`npm run hooks:install` points this clone's `core.hooksPath` at the tracked
+`.githooks/` directory. `npm install` no longer does this for you (see above),
+so run it once in a fresh clone. Its `pre-push` hook runs
+`npm audit --audit-level=info` and **blocks the push while any advisory is
+open**, at any severity, in runtime or dev dependencies. The explicit level
+overrides `.npmrc`'s `audit-level=high`, which governs a bare `npm audit`. It
+also blocks if the audit cannot run (no `npm` on PATH, registry unreachable).
 
 To clear it, use `npm audit fix` when the fix is non-breaking. Otherwise upgrade
 the parent dependency yourself. Don't run `npm audit fix --force` blind: it
@@ -71,7 +122,8 @@ Two things to know:
 
 - The linked `tedi` runs the built `dist/`, **not** live TypeScript — run
   `npm run build` after editing, or use `./bin/dev.js <args>` to run from source.
-- `dist/` is gitignored and (re)built by `npm run build`, `pretest`, and `prepack`.
+- `dist/` is gitignored and (re)built by `npm run build`, `npm test`, and
+  `npm run release:build`.
 
 ### Trying it out
 
@@ -108,8 +160,14 @@ npm version <patch|minor|major>
 git push --follow-tags
 ```
 
-A `v*` tag runs `.github/workflows/release.yml`, which tests, publishes to npm
-with provenance, and creates the GitHub Release.
+A `v*` tag runs `.github/workflows/release.yml`, which tests, creates the
+GitHub Release, runs `npm run release:build` (build plus `oclif.manifest.json`;
+`npm publish` no longer does this itself) and publishes to npm with provenance.
+
+To build the tarball locally and look inside it, run `npm run release:pack`: it
+builds, writes the manifest, packs `tediware-tedi-<version>.tgz`, and removes
+the manifest again, also when the pack fails. `node scripts/release-preflight.mjs`
+checks the same file list without leaving a tarball.
 
 Publishing uses **npm trusted publishing (OIDC)** — there is no `NPM_TOKEN`
 secret. One-time setup, done once the package exists on npm:
@@ -117,7 +175,8 @@ secret. One-time setup, done once the package exists on npm:
 1. On npmjs.com → the `@tediware/tedi` package → Settings → Trusted Publisher,
    add the GitHub repo `tediware/tedicli` and the workflow file `release.yml`.
 2. **Bootstrap the first publish.** OIDC generally cannot publish a brand-new
-   package name, so do the very first `npm publish --access public` once (locally
-   or with a temporary automation token), then rely on the workflow thereafter.
+   package name, so do the very first publish once (locally or with a temporary
+   automation token), then rely on the workflow thereafter:
+   `npm run release:build && npm publish --access public; npm run release:clean`.
    Don't pass `--provenance` for this manual publish — provenance is CI-only and
    would fail locally; the release workflow adds it automatically.

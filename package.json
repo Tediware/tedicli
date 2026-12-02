@@ -35,6 +35,13 @@
   "engines": {
     "node": ">=22.0.0"
   },
+  "devEngines": {
+    "packageManager": {
+      "name": "npm",
+      "version": ">=11.10.0",
+      "onFail": "error"
+    }
+  },
   "dependencies": {
     "@oclif/core": "^5.1.12",
     "@oclif/plugin-help": "^7.0.10",
@@ -131,10 +138,10 @@
     "build": "rm -rf dist tsconfig.tsbuildinfo && tsc -b",
     "lint": "tsc --noEmit",
     "check:licensed-data": "node scripts/check-no-licensed-data.mjs",
-    "postpack": "rm -f oclif.manifest.json",
-    "prepack": "npm run build && oclif manifest",
-    "pretest": "npm run build",
-    "test": "node --import tsx --test test/*.test.ts",
-    "prepare": "node scripts/install-git-hooks.mjs"
+    "test": "npm run build && node --import tsx --test test/*.test.ts",
+    "hooks:install": "node scripts/install-git-hooks.mjs",
+    "release:build": "npm run build && oclif manifest",
+    "release:clean": "rm -f oclif.manifest.json",
+    "release:pack": "npm run release:build && npm pack; status=$?; npm run release:clean; exit $status"
   }
 }

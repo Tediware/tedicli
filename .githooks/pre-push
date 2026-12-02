@@ -1,7 +1,11 @@
 #!/bin/sh
 # Block a push while `npm audit` reports any advisory, at any severity, in
-# runtime or dev dependencies. Installed by `npm install` (the `prepare`
-# script points core.hooksPath at .githooks/); see CONTRIBUTING.md.
+# runtime or dev dependencies. Installed by `npm run hooks:install`, which
+# points core.hooksPath at .githooks/ (not by `npm install`: .npmrc sets
+# ignore-scripts); see CONTRIBUTING.md.
+#
+# --audit-level=info overrides .npmrc's audit-level=high, which would
+# otherwise pass low and moderate advisories.
 #
 # A failure to run the audit at all (no npm on PATH, registry unreachable)
 # also blocks: an audit that did not run is not a clean audit.
@@ -14,7 +18,7 @@ if ! command -v npm >/dev/null 2>&1; then
 fi
 
 echo "pre-push: running npm audit..." >&2
-if npm audit >&2; then
+if npm audit --audit-level=info >&2; then
   exit 0
 fi
 
@@ -25,6 +29,7 @@ pre-push: push blocked, npm audit did not come back clean (see above).
   parent dependency. Do not use `npm audit fix --force` without reading what
   it installs: it can downgrade packages.
   If the audit itself failed to run (offline, registry error), retry once
-  the registry is reachable.
+  the registry is reachable. EBADDEVENGINES means this npm is older than
+  11.10: run `npm install -g npm@12`.
 MSG
 exit 1

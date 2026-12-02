@@ -441,12 +441,14 @@ turns that off.
 This is a [oclif](https://oclif.io) (TypeScript, ESM) project.
 
 ```bash
-npm install
+npm install -g npm@12  # once: npm >= 11.10 is required (devEngines)
+npm install            # runs no install scripts (.npmrc: ignore-scripts)
+npm run hooks:install  # once per clone: the pre-push npm audit gate
 npm run build          # compile to dist/
 ./bin/run.js --help    # run the built CLI
 ./bin/dev.js --help    # run straight from TypeScript source
 npm run lint           # type-check
-npm test               # run tests
+npm test               # build, then run tests
 npm run check:licensed-data   # licensed-data tripwire (also runs in CI)
 ```
 

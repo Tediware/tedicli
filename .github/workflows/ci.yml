@@ -9,6 +9,12 @@ jobs:
   # The same gate as .githooks/pre-push, here so `git push --no-verify` cannot
   # skip it. Its own job, not a matrix step: the audit reads package-lock.json
   # and does not depend on the Node version, so it needs no install.
+  # --audit-level=info overrides .npmrc's audit-level=high, which would
+  # otherwise let low and moderate advisories through.
+  #
+  # Every job upgrades npm first: package.json's devEngines refuses npm older
+  # than 11.10 (the first to honor .npmrc's min-release-age), and Node 22 ships
+  # npm 10. The same pinned major as release.yml; bump them together.
   audit:
     runs-on: ubuntu-latest
     steps:
@@ -16,8 +22,9 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22.x
+      - run: npm install -g npm@12
       - name: Fail on any npm advisory
-        run: npm audit
+        run: npm audit --audit-level=info
 
   build:
     runs-on: ubuntu-latest
@@ -30,12 +37,11 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
+      - run: npm install -g npm@12
       - run: npm ci
       - name: Guard against committed licensed X12 data
         run: npm run check:licensed-data
       - name: Type-check
         run: npm run lint
-      - name: Build
-        run: npm run build
-      - name: Test
+      - name: Test (builds first)
         run: npm test

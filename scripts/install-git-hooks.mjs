@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 /**
  * Point this clone's core.hooksPath at the tracked .githooks/ directory, so the
- * pre-push `npm audit` gate is active after a plain `npm install`. Runs from the
- * `prepare` script.
+ * pre-push `npm audit` gate is active. Run it once per clone with
+ * `npm run hooks:install`: it is not a `prepare` script, because .npmrc sets
+ * ignore-scripts and `npm install` would never run it.
  *
- * Deliberately quiet and non-fatal outside a maintainer clone: `prepare` also
- * runs in CI and before `npm pack`, and this package directory may not be a git
- * checkout at all (or may sit inside some other repository, whose config must
- * not be touched). An existing, different core.hooksPath is left alone with a
+ * Deliberately quiet and non-fatal outside a maintainer clone: this package
+ * directory may not be a git checkout at all (or may sit inside some other
+ * repository, whose config must not be touched), and running it twice is a
+ * no-op. An existing, different core.hooksPath is left alone with a
  * warning rather than overwritten.
  */
 import {execFileSync} from 'node:child_process'

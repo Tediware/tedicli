@@ -37,7 +37,9 @@ jobs:
       # Trusted publishing (OIDC) requires npm >= 11.5.1. Pinned to a major line
       # (like node-version above) rather than @latest: npm 12 landed mid-release
       # and changed `npm pack --json`'s output shape, failing the preflight on a
-      # build that was fine. Bump this deliberately, not by surprise.
+      # build that was fine. Bump this deliberately, not by surprise, and together
+      # with ci.yml. It must also satisfy package.json's devEngines (npm >= 11.10),
+      # or every npm command after this step refuses to run.
       - run: npm install -g npm@12
 
       - run: npm ci
@@ -48,7 +50,7 @@ jobs:
       - name: Type-check
         run: npm run lint
 
-      - name: Test
+      - name: Test (builds first)
         run: npm test
 
       - name: Verify publishable tarball
@@ -71,6 +73,13 @@ jobs:
             node scripts/release-notes.mjs "$GITHUB_REF_NAME" > /tmp/release-notes.md
             gh release create "$GITHUB_REF_NAME" --notes-file /tmp/release-notes.md --verify-tag
           fi
+
+      # .npmrc sets ignore-scripts, so `npm publish` no longer runs a prepack:
+      # build dist/ and write oclif.manifest.json explicitly. The preflight above
+      # removes its own manifest, so this step is what puts it in the tarball.
+      # No release:clean afterwards: the runner is thrown away.
+      - name: Build and write the oclif manifest
+        run: npm run release:build
 
       # No NODE_AUTH_TOKEN: authentication is handled by OIDC trusted publishing.
       # access:public comes from publishConfig; --provenance is requested explicitly
