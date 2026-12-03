@@ -71,3 +71,29 @@ export function isTextContentType(contentType: string | null): boolean {
   if (type.startsWith('text/')) return true
   return /^application\/(json|xml|edi-x12|edi-x12-binary|edifact|edi-consent|x-ndjson)$/.test(type) || type.endsWith('+json') || type.endsWith('+xml')
 }
+
+/**
+ * Write one chunk of a stream to stdout, waiting out backpressure so a large
+ * download is not buffered in memory behind a slow pipe. Resolves false once
+ * stdout is gone (the reader quit, as `| head` does: oclif already swallows
+ * the EPIPE), so the caller stops reading instead of writing into nothing.
+ */
+export async function writeChunk(chunk: Uint8Array | string, out: NodeJS.WritableStream & {destroyed?: boolean} = process.stdout): Promise<boolean> {
+  if (out.destroyed) return false
+  // A Buffer view, not the bare Uint8Array: same bytes, no copy, and anything
+  // standing in for stdout that stringifies what it is given gets text.
+  const data = typeof chunk === 'string' ? chunk : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+  if (out.write(data)) return true
+  await new Promise<void>((resolve) => {
+    const done = () => {
+      out.removeListener('drain', done)
+      out.removeListener('close', done)
+      out.removeListener('error', done)
+      resolve()
+    }
+    out.once('drain', done)
+    out.once('close', done)
+    out.once('error', done)
+  })
+  return !out.destroyed
+}

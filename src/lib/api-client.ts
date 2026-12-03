@@ -24,6 +24,7 @@ import {
   AccountUnavailableError,
   ContractViolationError,
   DataNotFoundError,
+  DownloadFailedError,
   EdiTooLargeError,
   EXIT_DEFECT,
   IdentityUnavailableError,
@@ -40,10 +41,11 @@ import {
   UnreadableDocumentError,
   UnsupportedReleaseError,
 } from './errors.js'
+import {bufferedRefusal, Download, downloadIdleTimeoutMs, filenameFromDisposition, openDownload} from './download.js'
 import {fetchWithTimeout, FetchOptions} from './http.js'
 import {
   applyQuery,
-  ArtifactContent,
+  ArtifactDownload,
   ConnectionDetail,
   ConnectionPage,
   EnvelopeDetail,
@@ -200,7 +202,7 @@ export interface ApiClient {
   resultPayload(id: string, query: ResultPayloadQuery): Promise<ResultPayload>
   logList(query: LogQuery): Promise<LogPage>
   feedList(query: FeedQuery): Promise<FeedPage>
-  artifactGet(id: string): Promise<ArtifactContent>
+  artifactGet(id: string): Promise<ArtifactDownload>
   partnerList(query: PageQuery): Promise<PartnerPage>
   partnerGet(key: string): Promise<PartnerDetail>
   partnerSend(key: string, code: string, contents: unknown, filename?: string, usageIndicator?: UsageIndicator): Promise<PartnerSendReceipt>
@@ -543,16 +545,20 @@ export class MockApiClient implements ApiClient {
     return {feedEntries: query.compact ? rows.map(compactFeedEntry) : rows, pagination: {hasMore: false, nextCursor: 'mock-cursor-1'}}
   }
 
-  async artifactGet(id: string): Promise<ArtifactContent> {
+  async artifactGet(id: string): Promise<ArtifactDownload> {
     this.requireToken()
     if (!MOCK_RESULTS.some((r) => r.detail.artifacts?.some((a) => a.id === id))) {
       throw new DataNotFoundError('artifact', id)
     }
 
+    const bytes = new TextEncoder().encode('ISA*00*(synthetic development artifact, not real EDI)~')
     return {
-      bytes: new TextEncoder().encode('ISA*00*(synthetic development artifact, not real EDI)~'),
       contentType: 'application/edi-x12',
       filename: 'mock.edi',
+      chunks: (async function* () {
+        yield bytes
+      })(),
+      close() {},
     }
   }
 
@@ -1267,6 +1273,11 @@ export interface ServerFault {
   message: string
   code?: string
   reason?: string
+  /**
+   * Where to fetch a body too large to answer inline (a 413 with reason
+   * `use_download_url`). A credential: never put it in a message.
+   */
+  downloadUrl?: string
   status: number
   /** Whether the body was JSON at all. A routing 404 from an HTML page is not. */
   json: boolean
@@ -1480,7 +1491,7 @@ export class HttpApiClient implements ApiClient {
       return await fetchWithTimeout(url, opts)
     } catch (err) {
       const name = err instanceof Error ? err.name : ''
-      const whereToLook = `Confirm api.baseUrl points where you expect. It is currently ${this.base} (\`tedi config get api.baseUrl\`).`
+      const whereToLook = this.whereToLook
       if (name === 'TimeoutError' || name === 'AbortError') {
         throw new TediError(`The Tediware API at ${this.base} did not respond in time.`, {
           suggestions: ['The server may be busy or unreachable; try again in a moment.', whereToLook],
@@ -1493,6 +1504,85 @@ export class HttpApiClient implements ApiClient {
         {suggestions: ['Check your network connection, and any proxy or VPN in the way.', whereToLook]},
       )
     }
+  }
+
+  private get whereToLook(): string {
+    return `Confirm api.baseUrl points where you expect. It is currently ${this.base} (\`tedi config get api.baseUrl\`).`
+  }
+
+  /**
+   * Open one of the two downloads (artifact bytes, a result payload) and hand
+   * back its 2xx, from the API or from wherever the API sent it.
+   *
+   * Past its size limit the API answers `413` with reason `use_download_url`
+   * and a short-lived storage URL in place of the body (API.md, "Large
+   * downloads"). That URL is fetched here with no Authorization header: it may
+   * be on another host (S3), the key must never reach it, and a request
+   * carrying one is refused anyway. The URL is a credential for its hour, so it
+   * appears in no message, suggestion or `--json` error.
+   *
+   * `partial` is set for a request the server would answer with less than the
+   * whole body (`jsonPath`, `keysOnly`). The URL serves the whole thing and the
+   * CLI does not filter payloads itself, so such a request is refused rather
+   * than followed.
+   *
+   * Any other refusal goes through the one status mapper, its body read under
+   * the same idle clock as the download.
+   */
+  private async openPlatformDownload(
+    url: URL,
+    ctx: ErrorContext & {partial?: () => TediError},
+  ): Promise<{download: Download; followed: boolean}> {
+    if (!this.opts.token) throw new NotAuthenticatedError(this.base)
+    const idleMs = downloadIdleTimeoutMs()
+    const api = await openDownload(url, {
+      headers: this.headers(),
+      idleMs,
+      who: `the Tediware API at ${this.base}`,
+      unreachableHints: [this.whereToLook],
+    })
+    if (api.response.ok) return {download: api, followed: false}
+
+    const refusal = await bufferedRefusal(api)
+    if (refusal.status === 413) {
+      const fault = await this.readFault(refusal.clone())
+      if (fault.reason === 'use_download_url') {
+        if (ctx.partial) throw ctx.partial()
+        const target = this.downloadTarget(fault)
+        const storage = await openDownload(target, {
+          // Deliberately not this.headers(): no Authorization, ever.
+          headers: this.opts.userAgent ? {'user-agent': this.opts.userAgent} : {},
+          idleMs,
+          who: 'the download server',
+        })
+        if (storage.response.ok) return {download: storage, followed: true}
+        throw await storageRefusal(storage)
+      }
+    }
+    return this.throwForStatus(refusal, ctx)
+  }
+
+  /**
+   * The storage URL from a `use_download_url` refusal, checked before use.
+   * Missing, it is the server's sentence that explains; unusable, the message
+   * says so without quoting it. An https API never sends the CLI to a plain
+   * http URL, where the credential in it would cross the network in the clear.
+   */
+  private downloadTarget(fault: ServerFault): URL {
+    if (!fault.downloadUrl) {
+      throw new TediError(fault.message || 'This download is too large for the server to send, and it named nowhere else to fetch it from.', {
+        code: fault.code,
+      })
+    }
+    let target: URL
+    try {
+      target = new URL(fault.downloadUrl)
+    } catch {
+      throw unusableDownloadUrl(fault)
+    }
+    const apiIsHttps = new URL(this.base).protocol === 'https:'
+    if (target.protocol !== 'https:' && (apiIsHttps || target.protocol !== 'http:')) throw unusableDownloadUrl(fault)
+    return target
   }
 
   /**
@@ -1525,10 +1615,11 @@ export class HttpApiClient implements ApiClient {
       const err = body?.error
       if (typeof err === 'string') fault.message = err
       else if (err && typeof err === 'object') {
-        const nested = err as {message?: unknown; code?: unknown; reason?: unknown}
+        const nested = err as {message?: unknown; code?: unknown; reason?: unknown; downloadUrl?: unknown}
         if (typeof nested.message === 'string') fault.message = nested.message
         if (typeof nested.code === 'string') fault.code = nested.code
         if (typeof nested.reason === 'string') fault.reason = nested.reason
+        if (typeof nested.downloadUrl === 'string') fault.downloadUrl = nested.downloadUrl
       }
       if (typeof body?.code === 'string') fault.code = body.code
     } catch {
@@ -1830,12 +1921,31 @@ export class HttpApiClient implements ApiClient {
     })
   }
 
+  /**
+   * Read as a download, not through platformJson: a payload can be over a
+   * hundred megabytes, so it times out on silence rather than on a total
+   * deadline, and a large one arrives by way of a storage URL (gzipped, which
+   * fetch inflates from Content-Encoding).
+   */
   async resultPayload(id: string, query: ResultPayloadQuery): Promise<ResultPayload> {
     const url = new URL(`${this.base}/platform/results/${encodeURIComponent(id)}/payload`)
     applyQuery(url, {jsonPath: query.jsonPath, keysOnly: query.keysOnly ? 'true' : undefined})
-    // The server's sentence says why: results age out after 45 days, and a
-    // jsonPath that does not resolve names the path.
-    return this.platformJson<ResultPayload>(url, {notFound: {kind: 'result', id, serverMessage: true}})
+    const {download, followed} = await this.openPlatformDownload(url, {
+      // The server's sentence says why: results age out after 45 days, and a
+      // jsonPath that does not resolve names the path.
+      notFound: {kind: 'result', id, serverMessage: true},
+      partial: query.jsonPath || query.keysOnly ? () => payloadTooLargeForPart(id) : undefined,
+    })
+    const contentType = download.response.headers.get('content-type')
+    const text = await download.text()
+    try {
+      return JSON.parse(text) as ResultPayload
+    } catch {
+      if (!followed) throw new NotJsonError(this.base, contentType)
+      throw new DownloadFailedError('The payload from the download server was not the JSON it should be.', [
+        'Try again; if it keeps happening, report it to Tediware support.',
+      ])
+    }
   }
 
   async logList(query: LogQuery): Promise<LogPage> {
@@ -1867,19 +1977,21 @@ export class HttpApiClient implements ApiClient {
     return {feedEntries: raw.feedEntries ?? [], pagination: paginationOf(raw)}
   }
 
-  /** `GET /platform/artifacts/:id` answers raw bytes, not JSON. */
-  async artifactGet(id: string): Promise<ArtifactContent> {
-    if (!this.opts.token) throw new NotAuthenticatedError(this.base)
-    const res = await this.send(`${this.base}/platform/artifacts/${encodeURIComponent(id)}`, {
-      headers: this.headers(),
-    })
-    if (!res.ok) await this.throwForStatus(res, {notFound: {kind: 'artifact', id}})
-    const disposition = res.headers.get('content-disposition') ?? ''
-    const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? null
+  /**
+   * `GET /platform/artifacts/:id` answers raw bytes, not JSON, or for a large
+   * artifact a storage URL that answers them. Either way the bytes stream to
+   * the caller as they arrive, and the type and name come from whichever
+   * response carried them.
+   */
+  async artifactGet(id: string): Promise<ArtifactDownload> {
+    const url = new URL(`${this.base}/platform/artifacts/${encodeURIComponent(id)}`)
+    const {download} = await this.openPlatformDownload(url, {notFound: {kind: 'artifact', id}})
+    const {headers} = download.response
     return {
-      bytes: new Uint8Array(await res.arrayBuffer()),
-      contentType: res.headers.get('content-type'),
-      filename,
+      contentType: headers.get('content-type'),
+      filename: filenameFromDisposition(headers.get('content-disposition')),
+      chunks: download.chunks(),
+      close: () => download.close(),
     }
   }
 
@@ -2115,6 +2227,40 @@ function submissionRefusal(fault: ServerFault): TediError {
   }
   if (fault.code === 'invalid_parameter') return parameterRefusal(fault)
   return new TediError(fault.message || `The submission was refused (HTTP ${fault.status}).`, {code: fault.code})
+}
+
+/**
+ * A `jsonPath` or `keysOnly` read of a payload past the server's size limit.
+ * The download URL would return all of it, and the CLI does not filter
+ * payloads itself, so the honest answer is to say what does work.
+ */
+function payloadTooLargeForPart(id: string): TediError {
+  return new TediError('This payload is too large to read in part: --json-path and --keys-only are not available for it.', {
+    suggestions: [`Run \`tedi result payload ${id}\` without --json-path or --keys-only to download all of it.`],
+    code: 'payload_too_large',
+  })
+}
+
+/** A download URL the CLI will not fetch. Never quoted: it is a credential. */
+function unusableDownloadUrl(fault: ServerFault): TediError {
+  return new TediError('The server sent a download link this CLI cannot use.', {
+    suggestions: ['Run `tedi update`; if this keeps happening, report it to Tediware support.'],
+    code: fault.code,
+  })
+}
+
+/**
+ * A refusal from the download server. Its body is S3's XML, not the API's
+ * JSON. Only the `<Code>` element is shown: other elements of an S3 error
+ * (`<StringToSign>`, `<CanonicalRequest>`) can quote parts of the signed URL.
+ */
+async function storageRefusal(download: Download): Promise<TediError> {
+  const res = await bufferedRefusal(download)
+  const s3Code = /<Code>([A-Za-z0-9.]{1,64})<\/Code>/.exec(await res.text())?.[1]
+  return new DownloadFailedError(
+    `The download server refused the download (HTTP ${res.status}${s3Code ? `, ${s3Code}` : ''}).`,
+    ['The download link is issued fresh on each run and is good for an hour, so try again. If it keeps failing, report it to Tediware support.'],
+  )
 }
 
 /**

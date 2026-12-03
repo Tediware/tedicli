@@ -333,6 +333,45 @@ export class ContractViolationError extends TediError {
   }
 }
 
+/**
+ * A download (`artifact get`, `result payload`) that could not finish: the far
+ * end was unreachable, went quiet past the idle timeout, broke off mid-body, or
+ * refused the download link. Nothing about the document was learned, so it
+ * exits "could not run".
+ *
+ * Messages name the far end only as "the Tediware API at <base>" or "the
+ * download server". The download link is a credential and is never part of
+ * one.
+ */
+export class DownloadFailedError extends TediError {
+  constructor(message: string, suggestions: string[] = []) {
+    super(message, {suggestions, code: 'download_failed'})
+    this.name = 'DownloadFailedError'
+  }
+}
+
+/**
+ * Raised when a payload is longer than the longest string Node can hold. The
+ * CLI reads a payload whole (it does not stream-parse JSON), so past that line
+ * there is nothing it can do with it.
+ */
+export class PayloadTooLongError extends TediError {
+  constructor(what = 'This payload') {
+    super(`${what} is too long for tedi to hold in memory, so it cannot be printed.`, {code: 'payload_too_long'})
+    this.name = 'PayloadTooLongError'
+  }
+}
+
+/**
+ * Whether an error is V8 or Node refusing to build a string past its length
+ * limit: `JSON.stringify` and string concatenation throw a RangeError, Buffer
+ * decoding throws `ERR_STRING_TOO_LONG`.
+ */
+export function isStringTooLong(err: unknown): boolean {
+  if ((err as {code?: unknown} | undefined)?.code === 'ERR_STRING_TOO_LONG') return true
+  return err instanceof RangeError && /invalid string length/i.test(err.message)
+}
+
 /** The reason a filesystem call failed, in words a user can act on. */
 export function describeFsCode(code: string | undefined): string {
   switch (code) {

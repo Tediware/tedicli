@@ -31,7 +31,7 @@ Every command uses the same three-way split. Branch on it.
 ```
 
 `2` is never a pass. It covers a mistyped flag, no key, rate limiting, a server
-fault, a network failure, a server too old to know an endpoint, an inspection
+fault, a network failure, a download that stalled or broke off, a server too old to know an endpoint, an inspection
 the server reports as incomplete, and anything unanticipated (one line, no
 stack). A data-plane `404` is exit `1` ("not found") only when the server says
 so in the body; a `404` without the platform's JSON shape is "no such endpoint"
@@ -111,6 +111,11 @@ segments deserve a look before sharing.
   piped output is complete and clean. `NO_COLOR` and `--no-color` also work.
 - `-` reads stdin where a file is expected, and so does omitting the file on a
   pipe; `-o <path>` writes a file instead of stdout, and `-o -` is stdout.
+  `artifact get -o` streams an artifact of any size and writes the target only
+  once the download is complete, so an existing file there is never a partial
+  one.
+- `result payload --json-path` and `--keys-only` exit `2` on a payload over the
+  server's 128 MB limit, saying so; without them the whole payload downloads.
 - Direction is `inbound|outbound` everywhere; `--set` is a transaction set;
   `--since` takes an ISO 8601 timestamp with a zone, a bare date, or `30m`,
   `2h`, `3d`. Timestamps print as `YYYY-MM-DD HH:MM:SSZ`.

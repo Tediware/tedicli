@@ -1,7 +1,9 @@
-import {chmod, mkdir, rename, rm, writeFile} from 'node:fs/promises'
+import {rmSync} from 'node:fs'
+import {chmod, FileHandle, mkdir, open, rename, rm, writeFile} from 'node:fs/promises'
+import {constants as osConstants} from 'node:os'
 import {dirname} from 'node:path'
 
-import {FileAccessError} from './errors.js'
+import {FileAccessError, TediError} from './errors.js'
 
 /**
  * Write a file atomically with a guaranteed mode.
@@ -31,5 +33,69 @@ export async function writeFileAtomic(
   } catch (err) {
     await rm(tmp, {force: true}).catch(() => {})
     throw new FileAccessError('write', file, err)
+  }
+}
+
+/** The signals a user (or a CI runner) stops a long download with. */
+const STOP_SIGNALS: NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP']
+
+/**
+ * `writeFileAtomic` for content that arrives as a stream: a download too large
+ * to hold in memory. Returns the number of bytes written.
+ *
+ * The same guarantee holds: the target is only ever the old file or the whole
+ * new one. Here that also covers a download that fails halfway, and a run
+ * stopped with Ctrl-C (or SIGTERM, SIGHUP), which would otherwise end the
+ * process before any `finally` and strand a partial temp file beside the
+ * target. While the write is in flight those signals remove the temp file and
+ * exit with the conventional 128 + signal number.
+ *
+ * A TediError out of `chunks` (the download failing) is passed on as it is;
+ * anything else is a filesystem failure, reported against the target.
+ */
+export async function writeStreamAtomic(file: string, chunks: AsyncIterable<Uint8Array>, mode: number): Promise<number> {
+  const tmp = `${file}.${process.pid}.tmp`
+  let renamed = false
+  const removeTmp = () => {
+    if (renamed) return
+    try {
+      rmSync(tmp, {force: true})
+    } catch {
+      // Best effort: nothing more can be done on the way out.
+    }
+  }
+  const onSignal = (signal: NodeJS.Signals) => {
+    removeTmp()
+    process.exit(128 + (osConstants.signals[signal] ?? 0))
+  }
+  for (const signal of STOP_SIGNALS) process.once(signal, onSignal)
+  process.once('exit', removeTmp)
+
+  let handle: FileHandle | undefined
+  let bytes = 0
+  try {
+    await mkdir(dirname(file), {recursive: true})
+    handle = await open(tmp, 'w', mode)
+    for await (const chunk of chunks) {
+      for (let offset = 0; offset < chunk.length; ) {
+        const {bytesWritten} = await handle.write(chunk, offset)
+        offset += bytesWritten
+      }
+      bytes += chunk.length
+    }
+    await handle.close()
+    handle = undefined
+    await chmod(tmp, mode)
+    await rename(tmp, file)
+    renamed = true
+    return bytes
+  } catch (err) {
+    await handle?.close().catch(() => {})
+    await rm(tmp, {force: true}).catch(() => {})
+    if (err instanceof TediError) throw err
+    throw new FileAccessError('write', file, err)
+  } finally {
+    for (const signal of STOP_SIGNALS) process.removeListener(signal, onSignal)
+    process.removeListener('exit', removeTmp)
   }
 }

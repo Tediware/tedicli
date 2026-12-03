@@ -294,10 +294,17 @@ tedi feed list                       # delivered documents and errors, last 24 h
 tedi feed list --since 3d --status error --partner ACME
 tedi feed list --follow              # tail it live (JSONL with --json)
 
-tedi artifact get <id> -o file.edi   # download stored document bytes
+tedi artifact get <id> -o file.edi   # download stored document bytes, of any size
 
 tedi suggestion submit gap.md --tried "..." --expected "..."   # report a confirmed gap in Tediware to the team
 ```
+
+Large downloads work: `artifact get` streams the bytes to the file or pipe as
+they arrive, and `-o` leaves the target untouched unless the download
+completes. A download stops when no data arrives for 30 seconds
+(`TEDI_DOWNLOAD_IDLE_TIMEOUT_MS` changes that). A payload over the server's
+128 MB limit is downloaded whole, so `--json-path` and `--keys-only` are not
+available for one; run `result payload` without them.
 
 The rest of your configuration reads the same way, by id. Every `list` has
 `--json`, and every `{id, name}` reference in one command's output is an id the

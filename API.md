@@ -597,10 +597,10 @@ POST /platform/edi_transactions/:id/resend   re-deliver, 202
 POST /platform/edi_transactions/:id/redeliver  inbound redelivery, 202
 GET  /platform/results                       result list
 GET  /platform/results/:id                   one result
-GET  /platform/results/:id/payload           one result's payload, ?jsonPath=&keysOnly=
+GET  /platform/results/:id/payload           one result's payload, ?jsonPath=&keysOnly= (413 past 128 MB)
 GET  /platform/logs?trace=...                trace logs, oldest first
 GET  /platform/feed_entries                  the feed, oldest first
-GET  /platform/artifacts/:id                 raw document bytes
+GET  /platform/artifacts/:id                 raw document bytes (413 past 500 MB)
 POST /platform/suggestions                   report a confirmed gap, 201 (200 for a repeat)
 POST /platform/partners/:key/ts/:code        outbound submission
 POST /platform/partners/:key/edi             inbound raw-EDI submission
@@ -858,11 +858,76 @@ with the first element as a sample) four levels deep. Both are optional.
 Scoped as `GET /platform/results/:id`, sandbox keys included. A missing result
 and an unresolved `jsonPath` are both `404 not_found`, and the message says
 which: the first adds that results are kept for 45 days, the second names the
-path. The CLI prints that sentence rather than its own. There is no size cap
-here; the MCP `result_payload` tool refuses over 256 KB and points at this
-endpoint.
+path. The CLI prints that sentence rather than its own. Past 128 MB the
+payload is not answered inline: see "Large downloads". The MCP
+`result_payload` tool refuses over 256 KB and points at this endpoint.
 
 Backs `tedi result payload <id>` (`--json-path`, `--keys-only`).
+
+### Large downloads
+
+**Not deployed yet.** The CLI is built against this contract ahead of the
+server.
+
+The two endpoints that serve a whole stored body have a size limit:
+
+```
+GET /platform/artifacts/:id            500 MB
+GET /platform/results/:id/payload      128 MB
+```
+
+Past it they answer `413` and name a URL to fetch the body from instead:
+
+```
+HTTP 413
+{"error": {"message": "...", "code": "payload_too_large",
+           "reason": "use_download_url", "downloadUrl": "https://..."}}
+```
+
+- Branch on `reason`, not on the status: other `413`s exist, and one with any
+  other reason is an ordinary refusal (exit 2, the server's message).
+- `GET downloadUrl` with **no** `Authorization` header. It may be on another
+  host (S3), so the API key must never be sent to it, and a request that
+  carries one is refused.
+- The URL is a credential, good for one hour. The CLI never prints it: not in
+  output, errors, suggestions or `--json`. It fetches it at once, and every
+  run gets a fresh one from the API.
+- If `downloadUrl` is missing, the CLI prints the server's `message`.
+- What it answers:
+  - for an artifact, the raw file, with `Content-Type` and
+    `Content-Disposition` (S3's form can carry `filename*=UTF-8''...` beside
+    `filename`; `filename*` wins);
+  - for a payload, the same `{format, contents}` JSON the endpoint returns,
+    gzipped with `Content-Encoding: gzip`.
+- A refusal from it is S3's XML, not the platform's JSON. The CLI shows the
+  HTTP status and the `<Code>` element only: other elements of an S3 error can
+  quote parts of the signed URL.
+- The CLI refuses a plain-`http` URL from an `https` API (exit 2), so the
+  credential in it never crosses the network in the clear.
+
+A `jsonPath` or `keysOnly` read of a payload past the limit is answered the
+same way, and the URL serves the whole payload. The CLI does not filter
+payloads itself, so it does not follow the URL for one: `--json-path` and
+`--keys-only` exit 2, saying the payload is too large to read in part and
+that running without them downloads all of it.
+
+How the CLI downloads, whether from the API or from the URL:
+
+- **It times out on silence, not on total time.** The fixed 15 s deadline
+  every other API call keeps covers reading the body, which a large download
+  cannot meet on an ordinary connection. A download instead stops when no
+  data has arrived for 30 s, waiting for the headers or between chunks.
+  `TEDI_DOWNLOAD_IDLE_TIMEOUT_MS` changes that.
+- `artifact get` streams the bytes to the file or pipe as they arrive and never
+  holds the artifact in memory. `-o` writes a temp file beside the target and
+  renames it into place once complete: a failed download, or one stopped with
+  Ctrl-C, leaves the target as it was.
+- `result payload` reads the payload whole, as it always has, so its output
+  (`--json` included) does not change. A payload longer than the longest
+  string Node can hold (about 512 M characters) is refused with
+  `payload_too_long` rather than crashing.
+- A download that cannot be reached, stalls, breaks off, or is refused by the
+  download server exits 2 with `code: "download_failed"`.
 
 ### Transactions
 

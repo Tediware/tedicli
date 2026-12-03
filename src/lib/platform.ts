@@ -273,11 +273,19 @@ export interface FeedPage extends Paged {
   feedEntries: FeedEntry[]
 }
 
-/** A downloaded artifact: raw bytes plus what the server said about them. */
-export interface ArtifactContent {
-  bytes: Uint8Array
+/**
+ * An artifact being downloaded. What the server said about it (from the API,
+ * or from the storage URL a large one is fetched from) is in hand; the bytes
+ * are read from the network as `chunks` is iterated, so an artifact of any size
+ * passes through without being held in memory.
+ */
+export interface ArtifactDownload {
   contentType: string | null
   filename: string | null
+  /** The bytes in order. Iterate once; throws only TediErrors. */
+  chunks: AsyncIterable<Uint8Array>
+  /** Abandon the download unread. Harmless once it has finished. */
+  close(): void
 }
 
 /** Receipt for an own-shape outbound submission (`partner send`). */

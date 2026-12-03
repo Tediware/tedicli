@@ -1,6 +1,7 @@
 import {Args, Flags} from '@oclif/core'
 
 import {PlatformCommand, SERVER_DATA} from '../../platform-base-command.js'
+import {isStringTooLong, PayloadTooLongError} from '../../lib/errors.js'
 import {ResultPayload as Payload} from '../../lib/platform.js'
 
 export default class ResultPayload extends PlatformCommand<typeof ResultPayload> {
@@ -9,6 +10,8 @@ export default class ResultPayload extends PlatformCommand<typeof ResultPayload>
   static description = `${SERVER_DATA}
 
 A payload is kept on the result itself. It is not an artifact: artifacts are stored files a result points to, downloaded with \`artifact get\`. EDI prints as raw text and JSON pretty-printed; --json returns the whole {format, contents} envelope.
+
+A payload too large for the server to send inline is downloaded whole from where the server points. --json-path and --keys-only are not available for one: they need the server to read the payload for you, and it will not at that size.
 
 A failed result's payload is only its error. To see the document the failing node refused, read the payload of its incoming result, which \`tedi trace\` suggests. Results are kept for 45 days.`
 
@@ -40,9 +43,33 @@ A failed result's payload is only its error. To see the document the failing nod
       keysOnly: this.flags['keys-only'],
     })
 
-    const {contents} = payload
-    this.log(typeof contents === 'string' ? contents.replace(/\n$/, '') : JSON.stringify(contents, null, 2))
+    if (!this.jsonEnabled()) {
+      const {contents} = payload
+      try {
+        this.log(typeof contents === 'string' ? contents.replace(/\n$/, '') : JSON.stringify(contents, null, 2))
+      } catch (err) {
+        // Pretty-printing adds indentation, so a payload that parsed can still
+        // print past the string limit.
+        if (isStringTooLong(err)) throw new PayloadTooLongError()
+        throw err
+      }
+    }
 
     return payload
+  }
+
+  /**
+   * oclif prints the --json result after run() has returned, outside the
+   * error handling that turns a failure into the JSON error body. A payload
+   * whose rendering outgrows the string limit would escape as a crash there,
+   * so it is caught and reported the way any other failure is.
+   */
+  logJson(json: unknown): void {
+    try {
+      super.logJson(json)
+    } catch (err) {
+      if (!isStringTooLong(err)) throw err
+      void this.catch(new PayloadTooLongError())
+    }
   }
 }
