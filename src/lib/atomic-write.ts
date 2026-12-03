@@ -48,7 +48,9 @@ const STOP_SIGNALS: NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP']
  * stopped with Ctrl-C (or SIGTERM, SIGHUP), which would otherwise end the
  * process before any `finally` and strand a partial temp file beside the
  * target. While the write is in flight those signals remove the temp file and
- * exit with the conventional 128 + signal number.
+ * are then raised again, so the process still dies of the signal. An exit with
+ * 128 + n only looks the same: a shell loop that sees a normal exit assumes the
+ * Ctrl-C was dealt with and starts the next iteration.
  *
  * A TediError out of `chunks` (the download failing) is passed on as it is;
  * anything else is a filesystem failure, reported against the target.
@@ -66,7 +68,10 @@ export async function writeStreamAtomic(file: string, chunks: AsyncIterable<Uint
   }
   const onSignal = (signal: NodeJS.Signals) => {
     removeTmp()
-    process.exit(128 + (osConstants.signals[signal] ?? 0))
+    // `once` has already removed this listener. With none left, the signal has
+    // its default effect again; with another one, it would not end the process.
+    if (process.listenerCount(signal) > 0) process.exit(128 + (osConstants.signals[signal] ?? 0))
+    process.kill(process.pid, signal)
   }
   for (const signal of STOP_SIGNALS) process.once(signal, onSignal)
   process.once('exit', removeTmp)

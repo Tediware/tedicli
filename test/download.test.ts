@@ -541,6 +541,20 @@ describe('download commands', () => {
     assert.ok(!followed.visible.includes('SECRET') && !followedHuman.visible.includes('SECRET'))
   })
 
+  it('result payload prints a large EDI payload, --json included', async () => {
+    // One string this long overflowed the stack in oclif's --json printer.
+    const large = {format: 'edi', contents: 'N1*ST*ACME~\n'.repeat(1_000_000)}
+    api.handle((_req, res) => {
+      res.writeHead(200, {'content-type': 'application/json'})
+      res.end(JSON.stringify(large))
+    })
+    const json = await run(['result', 'payload', 'r1', '--json'])
+    assert.equal(json.exit, 0)
+    assert.ok(json.stdout === JSON.stringify(large, null, 2) + '\n')
+    const human = await run(['result', 'payload', 'r1'])
+    assert.ok(human.stdout === large.contents)
+  })
+
   it('result payload --json keeps the download URL out of the JSON error', async () => {
     api.handle(redirectToStorage)
     storage.handle((_req, res) => {
@@ -581,7 +595,7 @@ describe('download commands', () => {
     let output = ''
     child.stdout.on('data', (d: Buffer) => (output += d.toString()))
     child.stderr.on('data', (d: Buffer) => (output += d.toString()))
-    const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)))
+    const exited = new Promise<unknown>((resolve) => child.on('exit', (code, signal) => resolve({code, signal})))
 
     // Wait until the temp file holds the first chunk.
     const deadline = Date.now() + 20_000
@@ -595,7 +609,9 @@ describe('download commands', () => {
     assert.ok(partial, `no partial temp file appeared; output: ${output}`)
 
     child.kill('SIGINT')
-    assert.equal(await exited, 130)
+    // Killed by the signal, not a normal exit numbered 130: a shell loop
+    // around the command stops only for the first.
+    assert.deepEqual(await exited, {code: null, signal: 'SIGINT'})
     assert.deepEqual((await readdir(dir)).filter((f) => f !== 'config'), [])
     assert.ok(!output.includes('SECRET'))
   })

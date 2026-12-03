@@ -434,6 +434,10 @@ else is `2`, which is also oclif's default, so a mistyped flag already lands
 there. `--fail-on=error|notice` chooses whether notices count toward `1`; it
 defaults to `error`.
 
+A command stopped by a signal is outside this table: it ends by that signal,
+which a shell reports as `130` for Ctrl-C and `143` for SIGTERM. Treat it as
+"did not run". (`tedi mcp serve` finishes what is in flight and exits `0`.)
+
 Note the first `2`: findings outrank an incomplete run. A crashed check loses
 findings, it never invents them, so `errors > 0` with `complete == false` exits
 `1`: a real verdict, with the incompleteness noted on stderr as a caveat. Only

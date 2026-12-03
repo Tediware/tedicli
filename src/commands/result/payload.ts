@@ -2,6 +2,7 @@ import {Args, Flags} from '@oclif/core'
 
 import {PlatformCommand, SERVER_DATA} from '../../platform-base-command.js'
 import {isStringTooLong, PayloadTooLongError} from '../../lib/errors.js'
+import {writeChunk} from '../../lib/output.js'
 import {ResultPayload as Payload} from '../../lib/platform.js'
 
 export default class ResultPayload extends PlatformCommand<typeof ResultPayload> {
@@ -35,7 +36,7 @@ A failed result's payload is only its error. To see the document the failing nod
     }),
   }
 
-  async run(): Promise<Payload> {
+  async run(): Promise<void> {
     const id = this.requireId(this.args.id, 'result id')
     const client = await this.getAuthedClient()
     const payload = await client.resultPayload(id, {
@@ -43,33 +44,29 @@ A failed result's payload is only its error. To see the document the failing nod
       keysOnly: this.flags['keys-only'],
     })
 
-    if (!this.jsonEnabled()) {
-      const {contents} = payload
-      try {
-        this.log(typeof contents === 'string' ? contents.replace(/\n$/, '') : JSON.stringify(contents, null, 2))
-      } catch (err) {
-        // Pretty-printing adds indentation, so a payload that parsed can still
-        // print past the string limit.
-        if (isStringTooLong(err)) throw new PayloadTooLongError()
-        throw err
-      }
-    }
-
-    return payload
+    await this.print(payload)
   }
 
   /**
-   * oclif prints the --json result after run() has returned, outside the
-   * error handling that turns a failure into the JSON error body. A payload
-   * whose rendering outgrows the string limit would escape as a crash there,
-   * so it is caught and reported the way any other failure is.
+   * Printed here, not by oclif, because a payload can be any size. oclif's
+   * --json printer runs regexes over the whole document and overflows the
+   * stack on a string of a few megabytes (EDI contents are one string), and it
+   * gives stdout ten seconds to drain after run() returns, which cuts off a
+   * large payload behind a slow reader. It also prints after run()'s error
+   * handling is over. run() returns nothing, so oclif prints nothing more.
    */
-  logJson(json: unknown): void {
+  private async print(payload: Payload): Promise<void> {
+    const {contents} = payload
+    let text: string | undefined
     try {
-      super.logJson(json)
+      if (this.jsonEnabled()) text = JSON.stringify(payload, null, 2)
+      else text = typeof contents === 'string' ? contents.replace(/\n$/, '') : JSON.stringify(contents, null, 2)
     } catch (err) {
-      if (!isStringTooLong(err)) throw err
-      void this.catch(new PayloadTooLongError())
+      // Indentation adds length, so a payload that parsed can still print past
+      // the longest string Node can hold.
+      if (isStringTooLong(err)) throw new PayloadTooLongError()
+      throw err
     }
+    if (await writeChunk(text ?? '')) await writeChunk('\n')
   }
 }

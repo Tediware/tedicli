@@ -38,6 +38,11 @@ so in the body; a `404` without the platform's JSON shape is "no such endpoint"
 and exits `2`, so a wrong `api.baseUrl` cannot tell you that an existing record
 is missing. A file that is not an EDI interchange is exit `1` on every path.
 
+A command stopped by a signal ends by that signal, which a shell reports as
+`130` for Ctrl-C and `143` for SIGTERM. Treat it as "did not run". A stopped
+`artifact get -o` leaves the target file as it was. `mcp serve` is the
+exception: it finishes what is in flight and exits `0`.
+
 Under `--json`, an error is JSON on stdout in one shape:
 `{"error": {"message", "code", "suggestions", "exitCode"}}`, with the server's
 `code` carried through when the failure was its refusal. Parse one thing.
