@@ -564,6 +564,17 @@ describe('data-plane commands (mock backend)', () => {
     assert.equal(JSON.parse(json.stdout).connection.hostedSftpServer.host, 'sftp.example.invalid')
   })
 
+  it('partner get shows the AS2 URL to give the partner under its connection, indented to the connection block', async () => {
+    const {stdout, error} = await run(['partner', 'get', 'vandelay'])
+    assert.equal(error, undefined)
+    assert.match(stdout, /Connection {5}Vandelay AS2 \(as2\)\n/)
+    assert.match(stdout, /\n {2}AS2 {10}us MOCKUS, partner VANDELAY at https:\/\/as2\.partner\.example\.invalid\/receive\n/)
+    assert.match(stdout, /\n {2}Your AS2 URL https:\/\/as2\.example\.invalid {2}\(your partner sends here\)\n/)
+
+    const json = await run(['partner', 'get', 'vandelay', '--json'])
+    assert.deepEqual(JSON.parse(json.stdout).connection.as2Server, {url: 'https://as2.example.invalid'})
+  })
+
   it('partner get on an unknown key exits 1 and points at partner list', async () => {
     const {error, exit} = await run(['partner', 'get', 'nope'])
     assert.match(error?.message ?? '', /No partner 'nope' in your organization/)
@@ -684,6 +695,38 @@ describe('data-plane commands (mock backend)', () => {
 
     const json = await run(['connection', 'get', 'mock-connection-3', '--json'])
     assert.equal('hostedSftpServer' in JSON.parse(json.stdout), false)
+  })
+
+  it('connection get shows the AS2 URL to give the partner before activation, apart from the partner URL', async () => {
+    const get = await run(['connection', 'get', 'mock-connection-4'])
+    assert.equal(get.error, undefined)
+    assert.match(get.stdout, /Vandelay AS2  \(as2\)/)
+    assert.match(get.stdout, /\nAS2 {12}us MOCKUS, partner VANDELAY at https:\/\/as2\.partner\.example\.invalid\/receive\n/)
+    assert.match(get.stdout, /\nYour AS2 URL {3}https:\/\/as2\.example\.invalid {2}\(your partner sends here\)\n/)
+    assert.doesNotMatch(get.stdout, /AS2 setup/)
+
+    const json = await run(['connection', 'get', 'mock-connection-4', '--json'])
+    assert.deepEqual(JSON.parse(json.stdout).as2Server, {url: 'https://as2.example.invalid'})
+  })
+
+  it('connection get prints no AS2 URL for an AS2 connection from a server that sends no as2Server', async () => {
+    const get = await run(['connection', 'get', 'mock-connection-5'])
+    assert.equal(get.error, undefined)
+    assert.match(get.stdout, /\nAS2 {12}us MOCKUS, partner HOOLI at https:\/\/as2\.hooli\.example\.invalid\/receive\n/)
+    assert.match(get.stdout, /\nAS2 setup {6}active\n/)
+    assert.doesNotMatch(get.stdout, /AS2 URL/)
+
+    const json = await run(['connection', 'get', 'mock-connection-5', '--json'])
+    assert.equal('as2Server' in JSON.parse(json.stdout), false)
+  })
+
+  it('connection get prints no AS2 URL for a non-AS2 connection whose as2Server is null', async () => {
+    const get = await run(['connection', 'get', 'mock-connection-1'])
+    assert.equal(get.error, undefined)
+    assert.doesNotMatch(get.stdout, /AS2 URL/)
+
+    const json = await run(['connection', 'get', 'mock-connection-1', '--json'])
+    assert.equal(JSON.parse(json.stdout).as2Server, null)
   })
 
   it('envelope list and get show the identifiers and the role per partner', async () => {

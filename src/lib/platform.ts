@@ -378,7 +378,14 @@ export interface PartnerConnection {
   hostedSftpSetupError?: string | null
   // Absent from a server older than hosted SFTP's server details.
   hostedSftpServer?: HostedSftpServer | null
+  // Where the partner sends AS2 messages to us; null on any kind but as2, and
+  // absent from a server older than it.
+  as2Server?: As2Server | null
   [key: string]: unknown
+}
+
+export interface As2Server {
+  url: string
 }
 
 export interface HostedSftpServer {

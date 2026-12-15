@@ -747,6 +747,13 @@ other kind. A server that predates it leaves `hostedSftpServer` out, and
 `connection get` and `partner get` then print the username without the host.
 The password is never returned.
 
+An AS2 connection's show carries `as2Server: {url}`, the URL the partner sends
+AS2 messages to, at every setup status including before activation
+(`as2SetupStatus` null); `null` on any other kind. It is the other direction
+from `partnerUrl`, where Tediware sends, so `connection get` and `partner get`
+label it "Your AS2 URL". A server that predates it leaves `as2Server` out, and
+the commands then print no URL.
+
 Flows list only the current version of each; superseded versions drop out.
 `status` is `pending|active`, `frequency` is minutes with `0` paused,
 `scheduleOffsetMinutes` is the minute within each interval that an inbound flow

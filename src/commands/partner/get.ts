@@ -2,7 +2,7 @@ import {Args} from '@oclif/core'
 
 import {PlatformCommand, SERVER_DATA} from '../../platform-base-command.js'
 import {PartnerDetail, PartnerEnvelope, PartnerFlow, PartnerTransactionSet, PartnerWebhook} from '../../lib/platform.js'
-import {hostedSftpRows} from '../../lib/render.js'
+import {as2ServerRows, hostedSftpRows} from '../../lib/render.js'
 import {cell, renderTable} from '../../lib/table.js'
 
 export default class PartnerGet extends PlatformCommand<typeof PartnerGet> {
@@ -43,6 +43,7 @@ READY is derived here from the server's facts: an outbound set is ready when a m
       if (c.as2Identifier || c.partnerAs2Identifier) {
         this.log(`  AS2          us ${cell(c.as2Identifier)}, partner ${cell(c.partnerAs2Identifier)}${c.partnerUrl ? ` at ${c.partnerUrl}` : ''}`)
       }
+      for (const [label, value] of as2ServerRows(c)) this.log(`  ${label.padEnd(13)}${value}`)
       this.log(`  Provisioned  ${c.provisioned ? 'yes' : 'no'}${c.as2Ready !== undefined ? `, AS2 ready ${c.as2Ready ? 'yes' : 'no'}` : ''}`)
     } else {
       this.log('Connection     -')

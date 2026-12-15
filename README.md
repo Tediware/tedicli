@@ -312,7 +312,8 @@ next command takes:
 
 ```bash
 tedi connection list                 # SFTP, hosted SFTP, AS2 and sandbox connections; get <id> adds the partners on it,
-                                     # and for a hosted SFTP login what to give the partner
+                                     # and what to give the partner: for AS2 the URL they send to,
+                                     # for a hosted SFTP login the server and its keys
 tedi envelope list                   # ISA and GS identifiers; get <id> adds who uses it, as internal or external
 tedi webhook list                    # URLs, kinds, whether signed; get <id> adds who delivers to it, in which role
 tedi flow list --partner ACME --status active

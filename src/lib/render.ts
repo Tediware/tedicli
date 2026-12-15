@@ -110,3 +110,15 @@ export function hostedSftpRows(c: PartnerConnection): [string, string][] {
   rows.push(['Login', `${status}${c.hostedSftpSetupError ? ` (${c.hostedSftpSetupError})` : ''}`])
   return rows
 }
+
+/**
+ * The URL a partner sends AS2 messages to, as label and value pairs for
+ * `connection get` and `partner get` to pad to their own columns. Labelled
+ * apart from partnerUrl, which is the other direction: where Tediware sends.
+ * Empty when the server sends none: a kind other than as2 (null), or a server
+ * that predates as2Server (absent).
+ */
+export function as2ServerRows(c: PartnerConnection): [string, string][] {
+  const url = c.as2Server?.url
+  return url ? [['Your AS2 URL', `${url}  (your partner sends here)`]] : []
+}

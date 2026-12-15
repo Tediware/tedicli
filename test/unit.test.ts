@@ -9,7 +9,7 @@ import {ConfigStore, DEFAULT_X12_RELEASE, isConfigKey} from '../src/lib/config-s
 import {FileCredentialStore} from '../src/lib/credentials.js'
 import {JsonNotSupportedError} from '../src/lib/errors.js'
 import {wantsColor, wantsFullCodeList} from '../src/lib/output.js'
-import {hostedSftpRows} from '../src/lib/render.js'
+import {as2ServerRows, hostedSftpRows} from '../src/lib/render.js'
 import {closestCommand, distance} from '../src/hooks/command_not_found/did-you-mean.js'
 
 describe('wantsColor', () => {
@@ -230,5 +230,20 @@ describe('hostedSftpRows', () => {
       ['Allowed from', 'any address'],
       ['Login', 'pending'],
     ])
+  })
+})
+
+describe('as2ServerRows', () => {
+  const as2 = {id: 'c', name: 'AS2', kind: 'as2', as2Identifier: 'US', partnerAs2Identifier: 'THEM', partnerUrl: 'https://them.example.invalid'}
+
+  it('labels where the partner sends apart from partnerUrl, at any setup status', () => {
+    assert.deepEqual(as2ServerRows({...as2, as2SetupStatus: null, as2Server: {url: 'https://as2.example.invalid'}}), [
+      ['Your AS2 URL', 'https://as2.example.invalid  (your partner sends here)'],
+    ])
+  })
+
+  it('gives nothing when the server predates as2Server, or sends it null on another kind', () => {
+    assert.deepEqual(as2ServerRows(as2), [])
+    assert.deepEqual(as2ServerRows({id: 'c', name: 'SFTP', kind: 'sftp', as2Server: null}), [])
   })
 })

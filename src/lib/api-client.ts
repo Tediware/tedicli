@@ -571,7 +571,7 @@ export class MockApiClient implements ApiClient {
     this.requireToken()
     const row = MOCK_PARTNERS.find((p) => p.key === key.toUpperCase())
     if (!row) throw new DataNotFoundError('partner', key)
-    return row.key === MOCK_HOSTED_PARTNER_DETAIL.key ? MOCK_HOSTED_PARTNER_DETAIL : MOCK_PARTNER_DETAIL
+    return MOCK_PARTNER_DETAILS.find((p) => p.key === row.key) ?? MOCK_PARTNER_DETAIL
   }
 
   async partnerSend(key: string): Promise<PartnerSendReceipt> {
@@ -832,6 +832,8 @@ const MOCK_CONNECTIONS: ConnectionPage['connections'] = [
   {id: 'mock-connection-1', name: 'Acme SFTP', kind: 'sftp', host: 'sftp.example.invalid', provisioned: true, as2Ready: false, partnerCount: 1},
   {id: 'mock-connection-2', name: 'Globex hosted', kind: 'hosted_sftp', host: null, provisioned: false, as2Ready: false, partnerCount: 1},
   {id: 'mock-connection-3', name: 'Initech hosted', kind: 'hosted_sftp', host: null, provisioned: false, as2Ready: false, partnerCount: 0},
+  {id: 'mock-connection-4', name: 'Vandelay AS2', kind: 'as2', host: null, provisioned: false, as2Ready: false, partnerCount: 1},
+  {id: 'mock-connection-5', name: 'Hooli AS2', kind: 'as2', host: null, provisioned: true, as2Ready: true, partnerCount: 0},
 ]
 
 const MOCK_CONNECTION_DETAIL: ConnectionDetail = {
@@ -845,6 +847,8 @@ const MOCK_CONNECTION_DETAIL: ConnectionDetail = {
   outboundDirectory: '/out',
   provisioned: true,
   as2Ready: false,
+  hostedSftpServer: null,
+  as2Server: null,
   partners: [MOCK_PARTNER_REF],
 }
 
@@ -873,6 +877,7 @@ const MOCK_HOSTED_CONNECTION_DETAIL: ConnectionDetail = {
       {keyType: 'RSA', fingerprint: 'SHA256:mockRsaFingerprint'},
     ],
   },
+  as2Server: null,
   partners: [{id: 'mock-partner-2', key: 'GLOBEX', name: 'Globex'}],
 }
 
@@ -896,7 +901,56 @@ const MOCK_HOSTED_CONNECTION_DETAIL_WITHOUT_SERVER: ConnectionDetail = {
   partners: [],
 }
 
-const MOCK_CONNECTION_DETAILS = [MOCK_CONNECTION_DETAIL, MOCK_HOSTED_CONNECTION_DETAIL, MOCK_HOSTED_CONNECTION_DETAIL_WITHOUT_SERVER]
+// An AS2 connection not yet activated, as a server with as2Server sends it:
+// the URL is there before setup, since the partner needs it to set up theirs.
+const MOCK_AS2_CONNECTION_DETAIL: ConnectionDetail = {
+  id: 'mock-connection-4',
+  name: 'Vandelay AS2',
+  kind: 'as2',
+  host: null,
+  port: null,
+  username: null,
+  inboundDirectory: null,
+  outboundDirectory: null,
+  provisioned: false,
+  as2Ready: false,
+  as2Identifier: 'MOCKUS',
+  partnerAs2Identifier: 'VANDELAY',
+  partnerUrl: 'https://as2.partner.example.invalid/receive',
+  as2SetupStatus: null,
+  as2SetupError: null,
+  hostedSftpServer: null,
+  as2Server: {url: 'https://as2.example.invalid'},
+  partners: [{id: 'mock-partner-3', key: 'VANDELAY', name: 'Vandelay Industries'}],
+}
+
+// An active AS2 connection from a server that predates as2Server.
+const MOCK_AS2_CONNECTION_DETAIL_WITHOUT_SERVER: ConnectionDetail = {
+  id: 'mock-connection-5',
+  name: 'Hooli AS2',
+  kind: 'as2',
+  host: null,
+  port: null,
+  username: null,
+  inboundDirectory: null,
+  outboundDirectory: null,
+  provisioned: true,
+  as2Ready: true,
+  as2Identifier: 'MOCKUS',
+  partnerAs2Identifier: 'HOOLI',
+  partnerUrl: 'https://as2.hooli.example.invalid/receive',
+  as2SetupStatus: 'active',
+  as2SetupError: null,
+  partners: [],
+}
+
+const MOCK_CONNECTION_DETAILS = [
+  MOCK_CONNECTION_DETAIL,
+  MOCK_HOSTED_CONNECTION_DETAIL,
+  MOCK_HOSTED_CONNECTION_DETAIL_WITHOUT_SERVER,
+  MOCK_AS2_CONNECTION_DETAIL,
+  MOCK_AS2_CONNECTION_DETAIL_WITHOUT_SERVER,
+]
 
 const MOCK_ENVELOPES: EnvelopePage['envelopes'] = [
   {id: 'mock-envelope-1', name: 'Us', external: false, interchangeExtid: 'SENDERID', interchangeExtidQualifier: 'ZZ', applicationCode: 'SENDERID'},
@@ -1182,6 +1236,15 @@ const MOCK_PARTNERS: PartnerPage['partners'] = [
     outboundSets: [],
     flows: [],
   },
+  {
+    id: 'mock-partner-3',
+    key: 'VANDELAY',
+    name: 'Vandelay Industries',
+    connection: {id: 'mock-connection-4', name: 'Vandelay AS2', kind: 'as2'},
+    inboundSets: [],
+    outboundSets: [],
+    flows: [],
+  },
 ]
 
 const MOCK_PARTNER_DETAIL: PartnerDetail = {
@@ -1202,6 +1265,8 @@ const MOCK_PARTNER_DETAIL: PartnerDetail = {
     outboundDirectory: '/out',
     provisioned: true,
     as2Ready: false,
+    hostedSftpServer: null,
+    as2Server: null,
   },
   internalEnvelope: {
     id: 'mock-envelope-1',
@@ -1249,6 +1314,18 @@ const MOCK_HOSTED_PARTNER_DETAIL: PartnerDetail = {
   transactionSets: [],
   flows: [],
 }
+
+// A partner on the AS2 connection not yet activated, embedded the same way.
+const {partners: _as2Partners, ...MOCK_AS2_CONNECTION_EMBED} = MOCK_AS2_CONNECTION_DETAIL
+const MOCK_AS2_PARTNER_DETAIL: PartnerDetail = {
+  ...MOCK_HOSTED_PARTNER_DETAIL,
+  id: 'mock-partner-3',
+  key: 'VANDELAY',
+  name: 'Vandelay Industries',
+  connection: MOCK_AS2_CONNECTION_EMBED,
+}
+
+const MOCK_PARTNER_DETAILS = [MOCK_PARTNER_DETAIL, MOCK_HOSTED_PARTNER_DETAIL, MOCK_AS2_PARTNER_DETAIL]
 
 // ---------------------------------------------------------------------------
 // HTTP implementation
