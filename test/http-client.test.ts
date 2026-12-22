@@ -60,6 +60,18 @@ const req = (over: Partial<{release: string; format: OutputFormat; color: boolea
   ...over,
 })
 
+const COUNTS = {
+  from: '2026-12-21',
+  to: '2026-12-22',
+  timeZone: 'America/New_York',
+  counts: [
+    {
+      date: '2026-12-21', transactionSetIdentifier: '990', direction: 'outbound', usageIndicator: 'P',
+      total: 143, sent: 142, delivered: 141, error: 2, processing: 0,
+    },
+  ],
+}
+
 describe('HttpApiClient', () => {
   afterEach(() => {
     globalThis.fetch = realFetch
@@ -717,6 +729,58 @@ describe('HttpApiClient', () => {
         calls.map((c) => new URL(c.url).searchParams.get('compact')),
         ['true', 'true', 'true', null],
       )
+    })
+
+    it('transactionSummary sends nothing by default, and returns the body unchanged', async () => {
+      const {calls} = stubFetch(() => ({body: JSON.stringify(COUNTS)}))
+      const summary = await client('sk-test').transactionSummary({})
+      assert.equal(calls[0].url, 'http://localhost:5004/platform/edi_transactions/summary')
+      assert.deepEqual(summary, COUNTS)
+    })
+
+    it('transactionSummary spells every parameter the way the REST query does', async () => {
+      const {calls} = stubFetch(() => ({body: JSON.stringify(COUNTS)}))
+      await client('sk-test').transactionSummary({
+        from: '2026-12-01',
+        to: '2026-12-21',
+        groupBy: 'total',
+        direction: 'outbound',
+        transactionSetIdentifier: '990',
+        partner: 'ACME',
+        reference: '321',
+        trace: 'g',
+        status: 'error',
+        ackStatus: 'unacknowledged',
+        warnings: false,
+      })
+      assert.deepEqual(Object.fromEntries(new URL(calls[0].url).searchParams), {
+        from: '2026-12-01',
+        to: '2026-12-21',
+        group_by: 'total',
+        direction: 'outbound',
+        transaction_set_identifier: '990',
+        partner: 'ACME',
+        reference: '321',
+        trace: 'g',
+        status: 'error',
+        ack_status: 'unacknowledged',
+        warnings: 'false',
+      })
+    })
+
+    it('transactionSummary treats a missing counts list as a contract violation, never as zero', async () => {
+      stubFetch(() => ({body: JSON.stringify({from: '2026-12-21', to: '2026-12-22'})}))
+      await assert.rejects(client('sk-test').transactionSummary({}), /answered without a list of counts/)
+    })
+
+    it('transactionSummary on an older server is a missing endpoint, never a missing transaction', async () => {
+      // That server routes the path to the show and looks up an id of "summary".
+      stubFetch(() => ({status: 404, body: JSON.stringify({error: {message: 'Transaction not found', code: 'not_found'}})}))
+      await assert.rejects(client('sk-test').transactionSummary({}), (err: unknown) => {
+        assert.ok(err instanceof NoSuchEndpointError)
+        assert.equal(err.exitCode, EXIT_UNUSABLE)
+        return true
+      })
     })
 
     it('resultList passes status and node through', async () => {

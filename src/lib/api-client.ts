@@ -82,7 +82,11 @@ import {
   SourceDetail,
   SourcePage,
   TraceDetail,
+  TransactionCount,
+  TransactionCounts,
+  TransactionCountsQuery,
   TransactionDetail,
+  TransactionFilters,
   TransactionListQuery,
   TransactionPage,
   TransactionSummary,
@@ -194,6 +198,7 @@ export interface ApiClient {
   ediInspect(content: string, req: InspectionRequest): Promise<InspectedEdi>
   whoami(): Promise<Identity>
   transactionList(query: TransactionListQuery): Promise<TransactionPage>
+  transactionSummary(query: TransactionCountsQuery): Promise<TransactionCounts>
   transactionGet(id: string): Promise<TransactionDetail>
   transactionResend(id: string): Promise<ResendReceipt>
   transactionRedeliver(id: string): Promise<ResendReceipt>
@@ -425,18 +430,37 @@ export class MockApiClient implements ApiClient {
 
   async transactionList(query: TransactionListQuery): Promise<TransactionPage> {
     this.requireToken()
-    let rows = MOCK_TRANSACTIONS
-    if (query.direction) rows = rows.filter((t) => t.direction === query.direction)
-    if (query.transactionSetIdentifier) {
-      rows = rows.filter((t) => t.transactionSetIdentifier === query.transactionSetIdentifier)
-    }
-    if (query.partner) rows = rows.filter((t) => t.partnerKey?.toLowerCase() === query.partner?.toLowerCase())
-    if (query.trace) rows = rows.filter((t) => t.traceGuid === query.trace)
-    if (query.reference) rows = rows.filter((t) => t.reference?.startsWith(query.reference ?? '') ?? false)
-    if (query.status) rows = rows.filter((t) => t.status === query.status)
-    if (query.warnings !== undefined) rows = rows.filter((t) => ((t.warningCount ?? 0) > 0) === query.warnings)
-    rows = rows.slice(0, query.limit ?? 50)
+    const rows = mockFilteredTransactions(query).slice(0, query.limit ?? 50)
     return {ediTransactions: query.compact ? rows.map(compactTransaction) : rows, pagination: {hasMore: false, nextCursor: null}}
+  }
+
+  async transactionSummary(query: TransactionCountsQuery): Promise<TransactionCounts> {
+    this.requireToken()
+    const to = query.to ?? MOCK_TODAY
+    const from = query.from ?? dayBefore(to)
+    const counts = new Map<string, TransactionCount>()
+    for (const t of mockFilteredTransactions(query)) {
+      const day = t.createdAt.slice(0, 10)
+      if (day < from || day > to) continue
+      const date = query.groupBy === 'total' ? null : day
+      const key = [date, t.transactionSetIdentifier, t.direction, t.usageIndicator].join('|')
+      const row = counts.get(key) ?? {
+        date,
+        transactionSetIdentifier: t.transactionSetIdentifier,
+        direction: t.direction,
+        usageIndicator: t.usageIndicator ?? null,
+        total: 0,
+        sent: 0,
+        delivered: 0,
+        error: 0,
+        processing: 0,
+      }
+      row.total++
+      if (t.deliveredAt) row.sent++
+      row[t.status ?? 'processing']++
+      counts.set(key, row)
+    }
+    return {from, to, timeZone: 'Etc/UTC', counts: [...counts.values()]}
   }
 
   async transactionGet(id: string): Promise<TransactionDetail> {
@@ -1017,6 +1041,7 @@ const MOCK_TRANSACTIONS: TransactionSummary[] = [
     usageIndicator: 'P',
     acknowledgmentStatus: null,
     partnerKey: 'ACME',
+    deliveredAt: '2026-01-01T12:00:01Z',
     resendCount: 0,
     lastResentAt: null,
     createdAt: '2026-01-01T12:00:00Z',
@@ -1040,12 +1065,41 @@ const MOCK_TRANSACTIONS: TransactionSummary[] = [
     usageIndicator: 'T',
     acknowledgmentStatus: 'accepted',
     partnerKey: 'ACME',
+    deliveredAt: '2026-01-02T12:00:01Z',
     resendCount: 0,
     lastResentAt: null,
     createdAt: '2026-01-02T12:00:00Z',
     updatedAt: '2026-01-02T12:00:00Z',
   },
 ]
+
+/** The mock's "today": the day of its newest transaction, so the default range has rows in it. */
+const MOCK_TODAY = '2026-01-02'
+
+function dayBefore(day: string): string {
+  const at = new Date(`${day}T00:00:00Z`)
+  at.setUTCDate(at.getUTCDate() - 1)
+  return at.toISOString().slice(0, 10)
+}
+
+/** The filters the transaction list and summary share, applied to the mock's rows. */
+function mockFilteredTransactions(query: TransactionFilters): TransactionSummary[] {
+  let rows = MOCK_TRANSACTIONS
+  if (query.direction) rows = rows.filter((t) => t.direction === query.direction)
+  if (query.transactionSetIdentifier) {
+    rows = rows.filter((t) => t.transactionSetIdentifier === query.transactionSetIdentifier)
+  }
+  if (query.partner) rows = rows.filter((t) => t.partnerKey?.toLowerCase() === query.partner?.toLowerCase())
+  if (query.trace) rows = rows.filter((t) => t.traceGuid === query.trace)
+  if (query.reference) rows = rows.filter((t) => t.reference?.startsWith(query.reference ?? '') ?? false)
+  if (query.status) rows = rows.filter((t) => t.status === query.status)
+  if (query.ackStatus) {
+    const wanted = query.ackStatus === 'acknowledged' ? ['accepted', 'rejected'] : [query.ackStatus]
+    rows = rows.filter((t) => wanted.includes(t.acknowledgmentStatus ?? ''))
+  }
+  if (query.warnings !== undefined) rows = rows.filter((t) => ((t.warningCount ?? 0) > 0) === query.warnings)
+  return rows
+}
 
 const MOCK_RESULTS: PlatformResult[] = [
   {
@@ -1375,8 +1429,11 @@ function detailOf(fault: ServerFault): string {
 interface ErrorContext {
   /** Lookup being performed, used to word a contextual 404. */
   reference?: {kind: ReferenceKind; code: string; release: string}
-  /** Builds the error for a rejected request from the server's own account of it. */
-  rejected?: (fault: ServerFault) => TediError
+  /**
+   * Builds the error for a rejected request from the server's own account of
+   * it; undefined falls back to the shared wording.
+   */
+  rejected?: (fault: ServerFault) => TediError | undefined
   /** Builds the error for a JSON 404 that is not a record miss (the route is absent on this server). */
   missing?: () => TediError
   /**
@@ -1505,7 +1562,7 @@ function inspectionRefusal(fault: ServerFault): TediError {
  * this is worded as the caller's input rather than as an outage.
  */
 function parameterRefusal(fault: ServerFault): TediError {
-  const message = fault.message.replace(/\s*\.\s*$/, '')
+  const {message} = fault
   const suggestions: string[] = []
   if (/cursor/i.test(message)) {
     suggestions.push('--cursor takes the nextCursor value from a previous page of the same list, on the same server.')
@@ -1513,10 +1570,30 @@ function parameterRefusal(fault: ServerFault): TediError {
   if (/since|timestamp|time/i.test(message)) {
     suggestions.push('--since takes an ISO 8601 timestamp with a zone (2026-08-19T13:21:19Z), a bare date, or a relative form like 2h.')
   }
-  return new TediError(`The server rejected one of the values you passed: ${message}.`, {
+  return rejectedValue(fault, suggestions)
+}
+
+function rejectedValue(fault: ServerFault, suggestions: string[] = []): TediError {
+  return new TediError(`The server rejected one of the values you passed${detailOf(fault)}.`, {
     suggestions,
     code: fault.code,
   })
+}
+
+/**
+ * A refused transaction count. `timeout` means the range held too much to count
+ * in time, and the server's sentence says what to ask for instead. A bad value
+ * skips `parameterRefusal`'s hints: its dates are not `--since` timestamps, and
+ * a message naming the organization's time zone would draw that hint.
+ */
+function countRefusal(fault: ServerFault): TediError | undefined {
+  if (fault.code === 'timeout') {
+    return new TediError(fault.message || 'The count took too long.', {
+      suggestions: ['Shorten the range with --from and --to, or filter with --partner or --set.'],
+      code: fault.code,
+    })
+  }
+  return fault.code === 'invalid_parameter' ? rejectedValue(fault) : undefined
 }
 
 /**
@@ -1722,7 +1799,8 @@ export class HttpApiClient implements ApiClient {
         // `invalid_limit` is at least traceable to something the user typed,
         // so name it instead of printing a bare status.
         const fault = await this.readFault(res)
-        if (ctx.rejected) throw ctx.rejected(fault)
+        const rejected = ctx.rejected?.(fault)
+        if (rejected) throw rejected
         if (ctx.reference && fault.code === 'invalid_limit') {
           throw new TediError(`The Tediware API rejected the code-list limit this build sent${detailOf(fault)}.`, {
             suggestions: [
@@ -1930,20 +2008,30 @@ export class HttpApiClient implements ApiClient {
   async transactionList(query: TransactionListQuery): Promise<TransactionPage> {
     const url = new URL(`${this.base}/platform/edi_transactions`)
     applyQuery(url, {
-      direction: query.direction,
-      transaction_set_identifier: query.transactionSetIdentifier,
-      trace: query.trace,
-      ack_status: query.ackStatus,
-      status: query.status,
-      partner: query.partner,
-      reference: query.reference,
-      warnings: query.warnings,
+      ...transactionFilterParams(query),
       compact: query.compact ? 'true' : undefined,
       limit: query.limit,
       cursor: query.cursor,
     })
     const raw = await this.platformJson<Partial<TransactionPage>>(url)
     return {ediTransactions: raw.ediTransactions ?? [], pagination: paginationOf(raw)}
+  }
+
+  async transactionSummary(query: TransactionCountsQuery): Promise<TransactionCounts> {
+    const url = new URL(`${this.base}/platform/edi_transactions/summary`)
+    applyQuery(url, {
+      from: query.from,
+      to: query.to,
+      group_by: query.groupBy,
+      ...transactionFilterParams(query),
+    })
+    // No `notFound` context: a server without this route reads "summary" as a
+    // transaction id and answers a coded not_found. That is a missing endpoint,
+    // never a verdict that some transaction does not exist.
+    const raw = await this.platformJson<TransactionCounts>(url, {rejected: countRefusal})
+    // A missing row means zero, so a missing list must not read as an empty one.
+    if (!Array.isArray(raw?.counts)) throw new ContractViolationError('a list of counts', this.base)
+    return raw
   }
 
   async transactionGet(id: string): Promise<TransactionDetail> {
@@ -2279,6 +2367,20 @@ export class HttpApiClient implements ApiClient {
       await this.throwForStatus(res, {missing: opts.missing, notFound: opts.notFound, rejected: opts.rejected, limited: opts.limited})
     }
     return this.readJson<T>(res)
+  }
+}
+
+/** The filters the transaction list and summary share, as the REST query spells them. */
+function transactionFilterParams(query: TransactionFilters): Record<string, string | boolean | undefined> {
+  return {
+    direction: query.direction,
+    transaction_set_identifier: query.transactionSetIdentifier,
+    trace: query.trace,
+    ack_status: query.ackStatus,
+    status: query.status,
+    partner: query.partner,
+    reference: query.reference,
+    warnings: query.warnings,
   }
 }
 

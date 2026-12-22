@@ -139,6 +139,27 @@ describe('data-plane commands (mock backend)', () => {
     assert.equal(exit, 2)
   })
 
+  it('transaction list --ack filters, with acknowledged covering accepted and rejected', async () => {
+    const {stdout} = await run(['transaction', 'list', '--ack', 'acknowledged'])
+    assert.match(stdout, /mock-txn-2/)
+    assert.doesNotMatch(stdout, /mock-txn-1/)
+  })
+
+  it('transaction summary applies the list filters and the range to the mock transactions', async () => {
+    const counted = async (...args: string[]) => {
+      const {stdout, error} = await run(['transaction', 'summary', '--json', ...args])
+      assert.equal(error, undefined)
+      return JSON.parse(stdout).counts.map((c: {transactionSetIdentifier: string}) => c.transactionSetIdentifier)
+    }
+    assert.deepEqual(await counted(), ['850', '856'])
+    assert.deepEqual(await counted('--direction', 'outbound'), ['856'])
+    assert.deepEqual(await counted('--set', '850'), ['850'])
+    assert.deepEqual(await counted('--no-warnings'), ['850'])
+    assert.deepEqual(await counted('--ack', 'accepted'), ['856'])
+    assert.deepEqual(await counted('--from', '2026-01-02'), ['856'])
+    assert.deepEqual(await counted('--status', 'error'), [])
+  })
+
   it('transaction get shows the envelope, the four artifact roles, and no whole-trace table', async () => {
     const {stdout, error} = await run(['transaction', 'get', 'mock-txn-1'])
     assert.equal(error, undefined)
@@ -867,5 +888,124 @@ describe('data-plane commands (mock backend)', () => {
     assert.match(get.stdout, /"number": "SH-1"/)
     const json = await run(['source', 'get', 'mock-source-1', '--json'])
     assert.equal(JSON.parse(json.stdout).sample.shipment.number, 'SH-1')
+  })
+})
+
+// The summary against scripted responses, for rows and refusals the mock has no
+// transactions to produce.
+describe('transaction summary (scripted server)', () => {
+  let dir: string
+  let urls: URL[]
+  const realFetch = globalThis.fetch
+
+  const row = (over: Record<string, unknown> = {}) => ({
+    date: '2026-12-21', transactionSetIdentifier: '990', direction: 'outbound', usageIndicator: 'P',
+    total: 143, sent: 142, delivered: 141, error: 2, processing: 0, ...over,
+  })
+  const body = (counts: unknown[]) => ({from: '2026-12-21', to: '2026-12-22', timeZone: 'America/New_York', counts})
+  const answer = (payload: unknown, status = 200) => {
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      urls.push(new URL(String(input)))
+      return new Response(JSON.stringify(payload), {status})
+    }) as typeof fetch
+  }
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'tedi-summary-'))
+    await writeFile(join(dir, 'credentials.json'), JSON.stringify({token: 'sk-test-1234'}), 'utf8')
+    process.env.TEDI_CONFIG_DIR = dir
+    process.env.TEDI_API_MOCK = '0'
+    urls = []
+  })
+
+  afterEach(async () => {
+    delete process.env.TEDI_CONFIG_DIR
+    delete process.env.TEDI_API_MOCK
+    globalThis.fetch = realFetch
+    await rm(dir, {recursive: true, force: true})
+  })
+
+  it('sends no parameters by default, and the dates as typed', async () => {
+    answer(body([row()]))
+    await run(['transaction', 'summary'])
+    assert.equal(urls[0]!.pathname, '/platform/edi_transactions/summary')
+    assert.equal(urls[0]!.search, '')
+
+    await run(['transaction', 'summary', '--from', 'yesterday', '--to', '2026-12-21', '--group-by', 'total', '--ack', 'rejected', '--no-warnings'])
+    assert.deepEqual(Object.fromEntries(urls[1]!.searchParams), {
+      from: 'yesterday', to: '2026-12-21', group_by: 'total', ack_status: 'rejected', warnings: 'false',
+    })
+  })
+
+  it('--json prints the response unchanged, fields this build does not know included', async () => {
+    const payload = {...body([row({later: 1})]), alsoLater: true}
+    answer(payload)
+    const {stdout, error} = await run(['transaction', 'summary', '--json'])
+    assert.equal(error, undefined)
+    assert.deepEqual(JSON.parse(stdout), payload)
+  })
+
+  it('prints the range, the zone and a table by day, flagging test traffic', async () => {
+    answer(body([row(), row({date: '2026-12-22', transactionSetIdentifier: '850', direction: 'inbound', usageIndicator: 'T', total: 3, sent: 1, delivered: 1, error: 0, processing: 2})]))
+    const {stdout, error, exit} = await run(['transaction', 'summary'])
+    assert.equal(error, undefined)
+    assert.equal(exit, 0)
+    assert.match(stdout, /2026-12-21 to 2026-12-22 \(America\/New_York\)/)
+    assert.match(stdout, /^DATE\s+SET\s+DIRECTION\s+TOTAL\s+SENT\s+DELIVERED\s+ERROR\s+PROCESSING$/m)
+    assert.match(stdout, /^2026-12-21\s+990\s+outbound\s+143\s+142\s+141\s+2\s+0$/m)
+    assert.match(stdout, /^2026-12-22\s+850 \(T\)\s+inbound\s+3\s+1\s+1\s+0\s+2$/m)
+  })
+
+  it('--group-by total leaves the date column out', async () => {
+    answer(body([row({date: null})]))
+    const {stdout} = await run(['transaction', 'summary', '--group-by', 'total'])
+    assert.match(stdout, /^SET\s+DIRECTION\s+TOTAL/m)
+    assert.match(stdout, /^990\s+outbound\s+143\s/m)
+    assert.doesNotMatch(stdout, /DATE/)
+  })
+
+  it('shows documents that all went out and then failed as sent and as errors, exit 0', async () => {
+    answer(body([row({total: 2, sent: 2, delivered: 0, error: 2})]))
+    const {stdout, exit} = await run(['transaction', 'summary'])
+    assert.match(stdout, /^2026-12-21\s+990\s+outbound\s+2\s+2\s+0\s+2\s+0$/m)
+    assert.equal(exit, 0)
+  })
+
+  it('says when nothing matches, still naming the range and the zone', async () => {
+    answer(body([]))
+    const {stdout, error, exit} = await run(['transaction', 'summary'])
+    assert.equal(error, undefined)
+    assert.equal(exit, 0)
+    assert.match(stdout, /No transactions match from 2026-12-21 to 2026-12-22 \(America\/New_York\)\./)
+    assert.doesNotMatch(stdout, /TOTAL/)
+  })
+
+  it('an older server is a missing endpoint, exit 2', async () => {
+    answer({error: {message: 'Transaction not found', code: 'not_found'}}, 404)
+    const {error, exit} = await run(['transaction', 'summary'])
+    assert.match(error?.message ?? '', /No such endpoint at/)
+    assert.doesNotMatch(error?.message ?? '', /No transaction/)
+    assert.equal(exit, 2)
+  })
+
+  it('a timeout prints the advice, not a failed request, exit 2', async () => {
+    const message = 'The count took too long. Ask for a shorter range, or filter to one partner or transaction set.'
+    answer({error: {message, code: 'timeout'}}, 422)
+    const {stdout, exit} = await run(['transaction', 'summary', '--json'])
+    const {error} = JSON.parse(stdout)
+    assert.equal(error.message, message)
+    assert.equal(error.code, 'timeout')
+    assert.equal(error.exitCode, 2)
+    assert.match(error.suggestions.join(' '), /--from and --to/)
+    assert.equal(exit, 2)
+  })
+
+  it('a bad date is the server\'s sentence, without a --since hint, exit 2', async () => {
+    answer({error: {message: "from must be a YYYY-MM-DD date in your organization's time zone.", code: 'invalid_parameter'}}, 400)
+    const {stdout, exit} = await run(['transaction', 'summary', '--from', 'yesterday', '--json'])
+    const {error} = JSON.parse(stdout)
+    assert.match(error.message, /rejected one of the values you passed: from must be a YYYY-MM-DD date/)
+    assert.deepEqual(error.suggestions, [])
+    assert.equal(exit, 2)
   })
 })

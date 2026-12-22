@@ -47,6 +47,14 @@ export function statusCell(status: string | null | undefined, warningCount: numb
   return `${cell(status)} (${count} warning${count === 1 ? '' : 's'})`
 }
 
+/**
+ * The transaction set, with test traffic flagged: `850 (T)`. Production, the
+ * common case, stays bare.
+ */
+export function setCell(set: string | null | undefined, usageIndicator: string | null | undefined): string {
+  return usageIndicator && usageIndicator !== 'P' ? `${cell(set)} (${usageIndicator})` : cell(set)
+}
+
 /** The artifact table, with the fetch hint, for a list of pointers. */
 export function artifactTable(artifacts: ArtifactPointer[]): string[] {
   if (artifacts.length === 0) return []

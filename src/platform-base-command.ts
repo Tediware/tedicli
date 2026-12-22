@@ -38,10 +38,35 @@ export abstract class PlatformCommand<T extends typeof Command> extends BaseComm
     description: 'Only inbound (received from a partner) or outbound (sent to a partner) documents.',
   })
 
+  /** The filters `transaction list` and `transaction summary` share. */
+  static transactionFilterFlags = {
+    direction: PlatformCommand.directionFlag(),
+    set: Flags.string({description: 'Filter by transaction set (e.g. 850).'}),
+    partner: Flags.string({description: 'Filter by partner key.'}),
+    reference: Flags.string({
+      description:
+        'Filter by business reference (the PO number on an 850, the invoice number on an 810, the shipment id on an 856). Matches references that begin with the value, case-sensitively.',
+    }),
+    trace: Flags.string({description: 'Filter by trace GUID.'}),
+    status: Flags.string({
+      description: 'Filter by processing status.',
+      options: ['delivered', 'error', 'processing'],
+    }),
+    ack: Flags.string({
+      description:
+        'Filter by acknowledgment status. acknowledged means accepted or rejected; unacknowledged means a delivered document is still waiting on one.',
+      options: ['accepted', 'rejected', 'acknowledged', 'unacknowledged'],
+    }),
+    warnings: Flags.boolean({
+      allowNo: true,
+      description: 'Only documents that raised warnings; --no-warnings for only the ones that raised none. Omit for both.',
+    }),
+  }
+
   /** `--compact`, for the list commands whose rows the server can shorten. */
   static compactFlag = Flags.boolean({
     description:
-      'With --json, return each row as the fixed compact set of fields, for scanning and counting. The table is already compact and does not change.',
+      'With --json, return each row as the fixed compact set of fields, for scanning, and for counts that `tedi transaction summary` does not give. The table is already compact and does not change.',
   })
 
   /**

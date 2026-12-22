@@ -275,10 +275,12 @@ tedi partner receive ACME 850.edi           # raw partner EDI into the inbound f
 
 tedi trace <guid>                    # everything on a trace: transactions, results and their payloads, feed, artifacts, logs
 
+tedi transaction summary             # did everything go out yesterday? counts by day, set and direction
+tedi transaction summary --from 2026-12-01 --to 2026-12-31 --group-by total   # the whole range added up
 tedi transaction list --direction outbound --ack unacknowledged
 tedi transaction list --warnings     # only documents whose run raised a warning
 tedi transaction list --reference 32185544   # the documents whose PO, invoice or shipment number starts with it
-tedi transaction list --status error --json --compact   # a smaller row per document, for scanning and counting
+tedi transaction list --status error --json --compact   # a smaller row per document, for scanning
 tedi transaction get <id>            # envelope, outcome, acknowledgment, warnings, its own artifacts
 tedi transaction get --trace <guid>  # the same, found by the trace a receipt handed back
 tedi transaction logs <id>           # the trace's processing logs
@@ -341,6 +343,17 @@ or a relative form such as `2h`. Timestamps print as `YYYY-MM-DD HH:MM:SSZ`.
 `--json` prints the server's response unchanged. `--compact` on `transaction
 list`, `result list` and `feed list` asks the server for a smaller, fixed set of
 fields per row under `--json`; the table is already compact and does not change.
+Use it to scan rows, and for counts `transaction summary` does not give, such as
+errors by partner.
+
+`transaction summary` counts transactions by day, set, direction and usage
+indicator, in one call. `--from` and `--to` are `YYYY-MM-DD` days in your
+organization's time zone, both included, and default to yesterday and today; the
+output names the range and the zone. DELIVERED, ERROR and PROCESSING are the
+statuses and add up to TOTAL. SENT is separate: a document that reached the
+partner before a later step failed counts in both SENT and ERROR, so on an
+outbound row TOTAL minus SENT is what did not go out, or has not yet. No row
+means zero. It exits 0 whatever the counts are.
 
 Warnings are non-fatal notes a run raised, and they are their own axis: they
 never change a document's status, so one that was delivered still reads

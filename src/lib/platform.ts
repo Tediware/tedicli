@@ -85,7 +85,8 @@ export interface TransactionSummary {
   updatedAt: string
 }
 
-export interface TransactionListQuery extends PageQuery {
+/** The filters `transaction list` and `transaction summary` share. */
+export interface TransactionFilters {
   direction?: Direction
   transactionSetIdentifier?: string
   trace?: string
@@ -96,6 +97,9 @@ export interface TransactionListQuery extends PageQuery {
   reference?: string
   /** True for only documents that raised warnings, false for only those that did not. */
   warnings?: boolean
+}
+
+export interface TransactionListQuery extends PageQuery, TransactionFilters {
   /**
    * Ask for the compact rows (API.md): a fixed, smaller set of fields per row.
    * The rows then carry only those fields, whatever the page type says, so
@@ -106,6 +110,44 @@ export interface TransactionListQuery extends PageQuery {
 
 export interface TransactionPage extends Paged {
   ediTransactions: TransactionSummary[]
+}
+
+export interface TransactionCountsQuery extends TransactionFilters {
+  /**
+   * First and last day to count, both included, as `YYYY-MM-DD`. They are days
+   * in the organization's time zone, which only the server knows, so they are
+   * sent as typed and the defaults are left to the server.
+   */
+  from?: string
+  to?: string
+  groupBy?: 'day' | 'total'
+}
+
+/** One combination's counts. A combination with no transactions has no row. */
+export interface TransactionCount {
+  /** Null when the range is added up (`group_by=total`). */
+  date: string | null
+  transactionSetIdentifier: string | null
+  direction: Direction
+  usageIndicator: string | null
+  total: number
+  /**
+   * Transactions with a `deliveredAt`, whatever their status: one that was
+   * delivered before a later step failed counts here and in `error`.
+   */
+  sent: number
+  /** `delivered`, `error` and `processing` are the statuses, and add up to `total`. */
+  delivered: number
+  error: number
+  processing: number
+}
+
+/** `GET /platform/edi_transactions/summary`: the resolved range, and the counts in it. */
+export interface TransactionCounts {
+  from: string
+  to: string
+  timeZone: string
+  counts: TransactionCount[]
 }
 
 /** Pointer to a stored payload; the bytes come from `tedi artifact get`. */

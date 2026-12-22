@@ -2,7 +2,7 @@ import {Flags} from '@oclif/core'
 
 import {PlatformCommand, SERVER_DATA} from '../../platform-base-command.js'
 import {TransactionPage} from '../../lib/platform.js'
-import {statusCell} from '../../lib/render.js'
+import {setCell, statusCell} from '../../lib/render.js'
 import {cell, formatTime, renderTable} from '../../lib/table.js'
 
 export default class TransactionList extends PlatformCommand<typeof TransactionList> {
@@ -24,28 +24,8 @@ STATUS is processing until the document's run records its first result, error wh
 
   static flags = {
     ...PlatformCommand.paginationFlags,
-    direction: PlatformCommand.directionFlag(),
-    set: Flags.string({description: 'Filter by transaction set (e.g. 850).'}),
+    ...PlatformCommand.transactionFilterFlags,
     ts: Flags.string({hidden: true}),
-    partner: Flags.string({description: 'Filter by partner key.'}),
-    reference: Flags.string({
-      description:
-        'Filter by business reference (the PO number on an 850, the invoice number on an 810, the shipment id on an 856). Matches references that begin with the value, case-sensitively.',
-    }),
-    trace: Flags.string({description: 'Filter by trace GUID.'}),
-    status: Flags.string({
-      description: 'Filter by processing status.',
-      options: ['delivered', 'error', 'processing'],
-    }),
-    ack: Flags.string({
-      description:
-        'Filter by acknowledgment status. acknowledged means accepted or rejected; unacknowledged means a delivered document is still waiting on one.',
-      options: ['accepted', 'rejected', 'acknowledged', 'unacknowledged'],
-    }),
-    warnings: Flags.boolean({
-      allowNo: true,
-      description: 'Only documents that raised warnings; --no-warnings for only the ones that raised none. Omit for both.',
-    }),
     compact: PlatformCommand.compactFlag,
   }
 
@@ -79,8 +59,7 @@ STATUS is processing until the document's run records its first result, error wh
         ...page.ediTransactions.map((t) => [
           t.id,
           t.direction ?? (t.incoming ? 'inbound' : 'outbound'),
-          // Test documents are flagged; production, the common case, stays bare.
-          t.usageIndicator && t.usageIndicator !== 'P' ? `${cell(t.transactionSetIdentifier)} (${t.usageIndicator})` : cell(t.transactionSetIdentifier),
+          setCell(t.transactionSetIdentifier, t.usageIndicator),
           cell(t.reference),
           cell(t.partnerKey),
           cell(t.interchangeControlNumber),

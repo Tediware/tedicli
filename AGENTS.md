@@ -99,8 +99,17 @@ segments deserve a look before sharing.
   per line, since the stream never ends.
 - `--compact` on `transaction list`, `result list` and `feed list` shortens each
   `--json` row to a fixed set of fields (API.md lists them), so a page of 100
-  fits in a tool result. Use it to scan or count; `get` one row by id for the
-  rest. It does not change the table.
+  fits in a tool result. Use it to scan, and for counts `transaction summary`
+  does not give, such as errors by partner; `get` one row by id for the rest. It
+  does not change the table.
+- To count transactions, use `transaction summary`, not pages of `transaction
+  list`. One call with no arguments answers "did everything go out yesterday?":
+  counts by day, set, direction and usage indicator for yesterday and today, as
+  days in the organization's time zone. On outbound rows, `total` minus `sent` is
+  what did not go out, or has not yet; do not read that from `error`, which also
+  counts documents that reached the partner before a later step failed. A missing
+  row means zero. `--group-by total` adds a long range up. The exit code is `0`
+  whatever the counts are, so read them.
 - `--json` is not offered on `edi inspect`. Its report is presentation only:
   `--format console` (default) or `--format markdown`. Passing `--json` there
   prints an explanation and exits `2`.

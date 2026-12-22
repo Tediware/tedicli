@@ -596,6 +596,7 @@ GET  /platform/partners                      partner list
 GET  /platform/partners/:key                 one partner, embedded
 GET  /platform/traces/:guid                  one trace, assembled
 GET  /platform/edi_transactions              transaction list
+GET  /platform/edi_transactions/summary      transaction counts by day or in total; no pagination
 GET  /platform/edi_transactions/:id          one transaction
 POST /platform/edi_transactions/:id/resend   re-deliver, 202
 POST /platform/edi_transactions/:id/redeliver  inbound redelivery, 202
@@ -1003,7 +1004,8 @@ failed. It can be `null` on rows older than the 45-day result retention.
 
 `compact=true` on `GET /platform/edi_transactions`, `GET /platform/results` and
 `GET /platform/feed_entries` returns each row as a fixed set of fields, for
-scanning and counting; the MCP list tools take the same option as
+scanning, and for counts the summary below does not give, such as errors by
+partner; the MCP list tools take the same option as
 `compact: true` and return the same rows. Filters and pagination are unchanged,
 and anything but `true` or `false` is `400 invalid_parameter`. `errorMessage`
 is cut to 200 characters.
@@ -1084,6 +1086,78 @@ refused with `not_inbound`. Its other refusals are `content_unavailable`,
 document failed upstream and never reached delivery), and `poll_delivery` (the
 partner is poll-only, so there is no delivery to repeat). It shares resend's
 ceiling.
+
+### Transaction counts
+
+```
+GET /platform/edi_transactions/summary
+```
+
+Counts instead of rows, one for each day, transaction set, direction and usage
+indicator. Every parameter is optional:
+
+- `from`, `to`: the first and last day to count, both included, as `YYYY-MM-DD`
+  days in the organization's time zone. `to` defaults to today and `from` to the
+  day before `to`, so no dates means yesterday and today. The earliest day is 44
+  days ago (43 when the clocks went back in between), since transactions are kept
+  for 45 days.
+- `group_by`: `day` (the default), or `total` to add the range up, which makes
+  `date` null. It is snake_case here; a `groupBy` is ignored without an error.
+- The list's filters: `direction`, `incoming`, `transaction_set_identifier`,
+  `partner`, `reference`, `trace`, `status`, `warnings` and `ack_status`.
+
+`since` and `until` belong to the list and are refused with a `400`.
+
+```json
+{
+  "from": "2026-12-21",
+  "to": "2026-12-22",
+  "timeZone": "America/New_York",
+  "counts": [
+    {
+      "date": "2026-12-21",
+      "transactionSetIdentifier": "990",
+      "direction": "outbound",
+      "usageIndicator": "P",
+      "total": 143,
+      "sent": 142,
+      "delivered": 141,
+      "error": 2,
+      "processing": 0
+    }
+  ]
+}
+```
+
+- `delivered`, `error` and `processing` count the transactions with each
+  `status` and add up to `total`.
+- `sent` counts the transactions with a `deliveredAt`, whatever their status. In
+  the example, one of the two errors reached the partner before a later step
+  failed, so one document did not go out. On an outbound row, `total` minus
+  `sent` is what did not go out, or has not yet. On an inbound row, `sent` counts
+  the documents handed to the organization's own system.
+- A combination with no transactions has no row, so a missing row means zero.
+  There is no pagination.
+- A 997 received from a partner that does not have 997 as an inbound set has
+  nowhere to be delivered and counts as an `error`.
+- A send refused at submission creates no transaction and is not counted.
+
+Errors, beyond the shared ones:
+
+```
+400 invalid_parameter   a bad date, range or filter, or since/until
+422 timeout             the count took over 2 seconds; the message says to shorten
+                        the range or filter to one partner or transaction set
+```
+
+Both exit 2: neither is a verdict on a document. A server that predates this
+endpoint reads `summary` as a transaction id and answers `404 not_found`. The CLI
+reports that as a missing endpoint, exit 2, never as a transaction that does not
+exist.
+
+Backs `tedi transaction summary`, which sends the dates as typed and prints the
+resolved range and time zone from the response. The MCP tool is
+`transaction_summary`.
 
 ### Results
 
