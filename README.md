@@ -328,7 +328,8 @@ tedi mapping get <id> -o map.jsonata # the transformation alone, to edit and dif
 tedi mapping versions <id>           # every version; mapping get --version <n> reads one
 
 tedi implementation list --set 850   # your own implementations; --public lists Tediware's library
-tedi implementation schema <id>      # the JSON shape a mapping targets
+tedi implementation schema <id>      # the JSON shape a mapping targets, from the latest version
+tedi implementation schema <id> --version saved    # with the edits that are not live yet; guide and export take it too
 tedi implementation guide <id> --format markdown -o acme-850.md
 tedi implementation export <id> -o acme-850.json   # one portable JSON document, for version control or a diff
 

@@ -9,7 +9,7 @@ const METHODS = ['GET', 'POST', 'PATCH', 'DELETE']
 export default class ImplementationEdit extends AgentCommand<typeof ImplementationEdit> {
   static summary = 'Read or change one part of an implementation: a segment, loop, element or condition.'
 
-  static description = `Asks the Tediware server; any key reads, and an agent API key at level Test or Live changes. Nothing live changes until \`publish --implementation <name> --implementation-edits\`.
+  static description = `Asks the Tediware server; any key reads, and an agent API key at level Test or Live changes. Nothing live changes until \`publish --implementation <name> --implementation-edits\`. Until then, \`implementation schema\`, \`guide\` and \`export\` show the edits only with \`--version saved\`.
 
 It takes the calls of the server's implementation_edit tool: a method, a path under /implementations/<id>, and a JSON body for POST and PATCH. Start with parts, then open the loop or segment you need by its id.
 

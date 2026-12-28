@@ -6,7 +6,7 @@
  * rendering is a courtesy on top.
  */
 
-import {Command, Flags, Interfaces} from '@oclif/core'
+import {Command, Errors, Flags, Interfaces} from '@oclif/core'
 
 import {BaseCommand} from './base-command.js'
 import {TediError} from './lib/errors.js'
@@ -67,6 +67,16 @@ export abstract class PlatformCommand<T extends typeof Command> extends BaseComm
   static compactFlag = Flags.boolean({
     description:
       'With --json, return each row as the fixed compact set of fields, for scanning, and for counts that `tedi transaction summary` does not give. The table is already compact and does not change.',
+  })
+
+  /** Which version of an implementation to read: `schema`, `guide` and `export`. */
+  static implementationVersionFlag = Flags.string({
+    description:
+      'A version number, or `saved` to include the edits that are not live yet. The latest version by default.',
+    parse: async (value) => {
+      if (value === 'saved' || /^[1-9]\d*$/.test(value)) return value
+      throw new Errors.CLIError(`--version takes a version number or 'saved', not '${value}'.`, {exit: 2})
+    },
   })
 
   /**

@@ -616,7 +616,7 @@ GET  /platform/flows [/:id]                  flows; filters partner, direction, 
 GET  /platform/mappings [/:id]               mappings; filters direction, partner
 GET  /platform/mappings/:id/versions [/:n]   a mapping's versions
 GET  /platform/implementations [/:id]        your own implementations; filter transactionSetIdentifier
-GET  /platform/implementations/:id/schema    the JSON schema a mapping targets
+GET  /platform/implementations/:id/schema    the JSON schema a mapping targets; ?version=<number>|saved on this and the next two
 GET  /platform/implementations/:id/guide     the rendered guide, ?variant=console|markdown
 GET  /platform/implementations/:id/export    the portable export
 GET  /platform/sources [/:id]         sources
@@ -784,6 +784,13 @@ refuses `--json` the way `x12` does. `export` is the whole implementation as one
 portable JSON document keyed by segment codes, positions and loop identifiers
 rather than database ids, for version control, diffs and support
 conversations. There is no import on this plane.
+
+All three answer with the latest version, or with the implementation as
+saved when it has no version. `?version=` takes a number, or `saved` for the
+implementation with the edits that are not live yet. The
+`X-Implementation-Version` header says which one the answer is: a number, or
+`saved`. An unknown version is a 404 with reason `implementation_version`, whose
+message lists the versions there are. `--version` on the three commands sends it.
 
 Backs `tedi connection|envelope|webhook|flow|mapping|source list|get`,
 `tedi mapping versions`, and `tedi implementation list|get|schema|guide|export`.

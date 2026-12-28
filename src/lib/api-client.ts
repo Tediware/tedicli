@@ -237,12 +237,15 @@ export interface ApiClient {
   mappingVersion(id: string, number: number): Promise<MappingVersion>
   implementationList(query: ImplementationListQuery): Promise<ImplementationPage>
   implementationGet(id: string): Promise<ImplementationDetail>
-  /** The JSON schema a mapping targets, as parsed JSON. */
-  implementationSchema(id: string): Promise<unknown>
+  /**
+   * The JSON schema a mapping targets, as parsed JSON. For this, the guide and
+   * the export, `version` is a number or `saved`, and the live one when omitted.
+   */
+  implementationSchema(id: string, version?: string): Promise<unknown>
   /** The rendered guide: presentation only, like the reference. */
-  implementationGuide(id: string, format: OutputFormat): Promise<string>
+  implementationGuide(id: string, format: OutputFormat, version?: string): Promise<string>
   /** The portable export the import endpoint accepts, as parsed JSON. */
-  implementationExport(id: string): Promise<unknown>
+  implementationExport(id: string, version?: string): Promise<unknown>
   sourceList(query: PageQuery): Promise<SourcePage>
   sourceGet(id: string): Promise<SourceDetail>
   /** One tool that changes the account, with its own arguments. The caller names the reply's shape. */
@@ -1980,6 +1983,10 @@ export class HttpApiClient implements ApiClient {
                 suggestions: [`Run \`tedi mapping versions ${notFound.id}\` to list its versions.`],
               })
             }
+            // Same for an implementation, whose sentence lists the versions.
+            if (fault.reason === 'implementation_version') {
+              throw new TediError(fault.message || `No such version of implementation '${notFound.id}'.`, {exitCode: EXIT_DEFECT, code: fault.code})
+            }
             if (notFound.serverMessage && fault.message) {
               throw new TediError(fault.message, {exitCode: EXIT_DEFECT, code: fault.code})
             }
@@ -2413,25 +2420,31 @@ export class HttpApiClient implements ApiClient {
     return this.platformShow<ImplementationDetail>('implementations', 'implementation', id)
   }
 
-  implementationSchema(id: string): Promise<unknown> {
-    return this.platformJson<unknown>(`/platform/implementations/${encodeURIComponent(id)}/schema`, {
+  implementationSchema(id: string, version?: string): Promise<unknown> {
+    return this.platformJson<unknown>(this.implementationUrl(id, 'schema', version), {
       notFound: {kind: 'implementation', id},
     })
   }
 
-  async implementationGuide(id: string, format: OutputFormat): Promise<string> {
+  async implementationGuide(id: string, format: OutputFormat, version?: string): Promise<string> {
     if (!this.opts.token) throw new NotAuthenticatedError(this.base)
-    const url = new URL(`${this.base}/platform/implementations/${encodeURIComponent(id)}/guide`)
+    const url = this.implementationUrl(id, 'guide', version)
     url.searchParams.set('variant', format)
     const res = await this.send(url, {headers: this.headers()})
     if (!res.ok) await this.throwForStatus(res, {notFound: {kind: 'implementation', id}})
     return res.text()
   }
 
-  implementationExport(id: string): Promise<unknown> {
-    return this.platformJson<unknown>(`/platform/implementations/${encodeURIComponent(id)}/export`, {
+  implementationExport(id: string, version?: string): Promise<unknown> {
+    return this.platformJson<unknown>(this.implementationUrl(id, 'export', version), {
       notFound: {kind: 'implementation', id},
     })
+  }
+
+  private implementationUrl(id: string, representation: 'schema' | 'guide' | 'export', version?: string): URL {
+    const url = new URL(`${this.base}/platform/implementations/${encodeURIComponent(id)}/${representation}`)
+    if (version !== undefined) url.searchParams.set('version', version)
+    return url
   }
 
   async sourceList(query: PageQuery): Promise<SourcePage> {

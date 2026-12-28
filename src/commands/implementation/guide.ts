@@ -26,6 +26,7 @@ Rendered by the server as console text (default) or markdown. The structure as d
   }
 
   static flags = {
+    version: PlatformCommand.implementationVersionFlag,
     format: Flags.option({
       options: ['console', 'markdown'] as const,
       default: 'console',
@@ -43,7 +44,7 @@ Rendered by the server as console text (default) or markdown. The structure as d
     }
 
     const client = await this.getAuthedClient()
-    const text = await client.implementationGuide(this.requireId(this.args.id, 'implementation id'), this.flags.format)
+    const text = await client.implementationGuide(this.requireId(this.args.id, 'implementation id'), this.flags.format, this.flags.version)
 
     if (this.flags.output && this.flags.output !== '-') {
       await writeFileAtomic(this.flags.output, text, 0o644)

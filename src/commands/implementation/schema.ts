@@ -13,6 +13,7 @@ This is the shape a mapping targeting the implementation must produce: the partn
   static examples = [
     '<%= config.bin %> implementation schema 9c1b2a3d-...',
     '<%= config.bin %> implementation schema 9c1b2a3d-... -o acme-856.schema.json',
+    '<%= config.bin %> implementation schema 9c1b2a3d-... --version saved',
   ]
 
   static args = {
@@ -20,12 +21,13 @@ This is the shape a mapping targeting the implementation must produce: the partn
   }
 
   static flags = {
+    version: PlatformCommand.implementationVersionFlag,
     output: Flags.string({char: 'o', description: 'Write the schema to this file instead of stdout.'}),
   }
 
   async run(): Promise<unknown> {
     const client = await this.getAuthedClient()
-    const schema = await client.implementationSchema(this.requireId(this.args.id, 'implementation id'))
+    const schema = await client.implementationSchema(this.requireId(this.args.id, 'implementation id'), this.flags.version)
     const text = JSON.stringify(schema, null, 2)
 
     if (this.flags.output && this.flags.output !== '-') {

@@ -297,6 +297,35 @@ describe('agent key commands', () => {
     ])
   })
 
+  it('implementation schema, guide and export read the version they are given', async () => {
+    serve({body: {type: 'object'}})
+    for (const what of ['schema', 'export', 'guide']) {
+      await run(['implementation', what, 'imp-1'])
+      await run(['implementation', what, 'imp-1', '--version', 'saved'])
+      await run(['implementation', what, 'imp-1', '--version', '3'])
+    }
+    assert.deepEqual(calls.map((call) => call.path), [
+      ...['schema', 'export'].flatMap((what) => ['', '?version=saved', '?version=3'].map((query) => `/platform/implementations/imp-1/${what}${query}`)),
+      ...['', 'version=saved&', 'version=3&'].map((query) => `/platform/implementations/imp-1/guide?${query}variant=console`),
+    ])
+
+    const asked = calls.length
+    const {error, exit} = await run(['implementation', 'schema', 'imp-1', '--version', 'latest'])
+    assert.equal(exit, 2)
+    assert.match(error?.message ?? '', /a version number or 'saved'/)
+    assert.equal(calls.length, asked)
+  })
+
+  it('implementation schema, guide and export print which versions there are when it has no such one', async () => {
+    const message = 'No version 9 of implementation imp-1. It has: 1, 2, saved.'
+    serve({status: 404, body: {error: {message, code: 'not_found', reason: 'implementation_version'}}})
+    for (const what of ['schema', 'guide', 'export']) {
+      const {error, exit} = await run(['implementation', what, 'imp-1', '--version', '9'])
+      assert.equal(exit, 1)
+      assert.equal(error?.message, message)
+    }
+  })
+
   it('implementation upload sends each guide by itself, with the flags guide_upload prints', async () => {
     serve({body: {message: 'Upload received.', uploads: [{id: 'u-1', filename: 'a.pdf'}]}})
     const [a, b] = [await file('a.pdf', 'one'), await file('b.pdf', 'two')]

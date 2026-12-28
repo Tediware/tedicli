@@ -20,12 +20,13 @@ The export is keyed by segment codes, positions and loop identifiers rather than
   }
 
   static flags = {
+    version: PlatformCommand.implementationVersionFlag,
     output: Flags.string({char: 'o', description: 'Write the export to this file instead of stdout.'}),
   }
 
   async run(): Promise<unknown> {
     const client = await this.getAuthedClient()
-    const doc = await client.implementationExport(this.requireId(this.args.id, 'implementation id'))
+    const doc = await client.implementationExport(this.requireId(this.args.id, 'implementation id'), this.flags.version)
     const text = JSON.stringify(doc, null, 2)
 
     if (this.flags.output && this.flags.output !== '-') {
