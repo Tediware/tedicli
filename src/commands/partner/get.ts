@@ -10,7 +10,7 @@ export default class PartnerGet extends PlatformCommand<typeof PartnerGet> {
 
   static description = `${SERVER_DATA}
 
-READY is derived here from the server's facts: an outbound set is ready when a mapping or implementation is attached and the partner has an outbound flow with status active; an inbound set when it has an active inbound flow. A flow is a separate setup step, built and activated in the Tediware app; nothing in this CLI or on the API creates or activates one, so a direction with no flow reads "no outbound flow (build it in the app)" and a pending flow reads "outbound flow pending (activate it in the app)". Under --json the response is the server's partner shape unchanged, which carries the facts and not the verdict.`
+READY is derived here from the server's facts: an outbound set is ready when a mapping or implementation is attached and the partner has an outbound flow with status active; an inbound set when it has an active inbound flow. A flow is built by the partner's first publish, in the Tediware app or with \`publish\`, so a direction with no flow reads "no outbound flow (publish the partner)". A flow that is off reads "outbound flow pending (turn it on)": in the app, or with \`flow on\`. Saved changes that are not live are listed with their numbers. Under --json the response is the server's partner shape unchanged, which carries the facts and not the verdict.`
 
   static examples = ['<%= config.bin %> partner get ACME', '<%= config.bin %> partner get ACME --json']
 
@@ -76,8 +76,15 @@ READY is derived here from the server's facts: an outbound set is ready when a m
 
     this.log('')
     this.log('Flows:')
-    if (partner.flows.length === 0) this.log('  -  (none built yet: flows are built and activated in the Tediware app, from the partner page)')
-    for (const f of partner.flows) this.log(`  ${f.direction.padEnd(9)} ${f.status.padEnd(8)} ${cell(f.name)}`)
+    if (partner.flows.length === 0) this.log('  -  (none built yet: publish the partner, in the Tediware app or with `tedi publish`)')
+    for (const f of partner.flows) this.log(`  ${f.direction.padEnd(9)} ${f.status.padEnd(8)} ${cell(f.name)}${f.id ? `  (${f.id})` : ''}`)
+
+    const waiting = partner.draft?.changes ?? []
+    if (waiting.length > 0) {
+      this.log('')
+      this.log('Saved and not live:')
+      for (const c of waiting) this.log(`  ${String(c.number).padStart(3)}  ${c.label}${c.author?.name ? `, by ${c.author.name}` : ''}${c.conflict ? ' (what is live has changed since)' : ''}`)
+    }
 
     return partner
   }
@@ -102,13 +109,12 @@ function document(ts: PartnerTransactionSet): string {
  * The verdict the server deliberately leaves to the client. Outbound needs a
  * document to generate from and an active flow to carry it; inbound needs
  * only the flow, since a received document is translated whether or not a
- * mapping is attached. The flow reasons say where the fix is, since the flow
- * is the one prerequisite that cannot be seen or changed from here.
+ * mapping is attached. The flow reasons say what to do about it.
  */
 function ready(ts: PartnerTransactionSet, flow: PartnerFlow | undefined): string {
   const reasons: string[] = []
-  if (!flow) reasons.push(`no ${ts.direction} flow (build it in the app)`)
-  else if (flow.status !== 'active') reasons.push(`${ts.direction} flow ${flow.status} (activate it in the app)`)
+  if (!flow) reasons.push(`no ${ts.direction} flow (publish the partner)`)
+  else if (flow.status !== 'active') reasons.push(`${ts.direction} flow ${flow.status} (turn it on)`)
   if (ts.direction === 'outbound' && !ts.mapping && !ts.implementation) reasons.push('no mapping or implementation')
   return reasons.length === 0 ? 'yes' : `no (${reasons.join('; ')})`
 }

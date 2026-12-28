@@ -58,7 +58,12 @@ explains its exit code.
 | `edi obfuscate`                             | Local. No key. Nothing sent.      |
 | `edi inspect`                               | Uploads the file (scrubbed first by default). |
 | `transaction`, `result`, `feed`, `artifact`, `trace`, `partner list`, `partner get` | Server, your organization's data. |
-| `connection`, `envelope`, `webhook`, `flow`, `mapping`, `implementation`, `source` | Server, your organization's configuration, read-only. |
+| `connection`, `envelope`, `webhook`, `flow`, `mapping`, `implementation`, `source` | Server, your organization's configuration: `list` and `get`. |
+| `partner save`, `mapping save`, `connection save`, `implementation copy`, `implementation edit`, `implementation upload`, `discard` | Server, with an agent key at Test or Live. Saves; nothing live changes until `publish`, except what the reply says took effect at once. |
+| `publish` | Server, with an agent key. Live: changes what is live. Test: leaves a partner's changes for a person, and exits `1`. |
+| `undo`, `archive`, `restore`, `flow on`, `flow off`, `transaction rerun` | Server, with a Live agent key. Changes what is live, or delivers. |
+| `replay`, `upload list`, `upload get` | Server. Changes nothing. |
+| `connection test` | Server. Logs in to the partner's server and reads its folders. `--upload` also puts a test file there, which reaches the partner. |
 | `partner send`, `partner receive`, `transaction resend` | Server, and the document is delivered or processed. |
 | `suggestion submit`                         | Server. Emails the Tediware team; only for a confirmed gap in Tediware. |
 | `mcp serve`                                 | Forwards to the server. No tool logic locally. |
@@ -167,6 +172,34 @@ tedi mapping get <mapping-id> -o acme-856.jsonata   # the transformation alone, 
 tedi implementation schema <implementation-id> -o acme-856.schema.json   # the shape it must produce
 tedi implementation guide <implementation-id> --format markdown          # the partner's rules, readable
 ```
+
+Changing a mapping, with an agent key. Every step's exit code says whether to go
+on, and `replay` exits `1` when a past transaction would have a new error:
+
+```bash
+tedi whoami                                         # the key's level and partners
+tedi mapping get <mapping-id> -o acme-856.jsonata   # note the version it prints
+tedi mapping save <mapping-id> acme-856.jsonata --from-version 4 --note "why"
+tedi mapping get <mapping-id> --json                # current.sampleCheck, until its status is finished
+tedi replay --mapping <mapping-id> --mapping-version 5 --partner ACME
+tedi publish --mapping <mapping-id> --mapping-version 5 --partner ACME
+tedi transaction list --partner ACME --status error # watch the first ones
+tedi undo <publish-id>                              # printed by publish
+tedi transaction rerun --partner ACME --failed-since 2h
+```
+
+With a Test key, name the version in `partner save` instead (`mappingVersion` of
+the transaction set) and then run `tedi publish --partner ACME`. It exits `1`: the
+changes wait for a person, and the reply has the page to send them to.
+
+`replay` exits `2` when it proved nothing: no past transactions, or a check that
+stopped early. `transaction rerun` exits `1` when one still has an error, did not
+start or was skipped, and `2` when more than 200 had failed, with the command
+that goes on. Both wait up to a minute and exit `2` when they run out of time,
+naming the command that asks again and starts nothing.
+
+Replies name the server's tools: "undo with publishId X" is `tedi undo X`, and
+"archive with action turn_on" is `tedi flow on`.
 
 Diagnosing a transaction that went wrong:
 

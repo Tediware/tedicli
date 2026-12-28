@@ -13,7 +13,7 @@ import {TediError} from './lib/errors.js'
 import {Pagination} from './lib/platform.js'
 
 /** The one line every server-talking command opens its description with. */
-export const SERVER_DATA = "Reads your organization's data from the Tediware server; a standard API key is required."
+export const SERVER_DATA = "Reads your organization's data from the Tediware server; any API key but a sandbox one works."
 
 export abstract class PlatformCommand<T extends typeof Command> extends BaseCommand<T> {
   static enableJsonFlag = true

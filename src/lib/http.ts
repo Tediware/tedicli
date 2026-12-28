@@ -12,7 +12,8 @@ export interface FetchOptions {
   timeoutMs?: number
   headers?: Record<string, string>
   method?: string
-  body?: string
+  /** Text, or a multipart form, which sets its own content-type. */
+  body?: string | FormData
 }
 
 /**

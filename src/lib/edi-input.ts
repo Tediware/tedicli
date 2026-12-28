@@ -5,6 +5,7 @@
  * here rather than being restated per command.
  */
 
+import {fstatSync} from 'node:fs'
 import {readFile} from 'node:fs/promises'
 
 import {FileAccessError, TediError} from './errors.js'
@@ -83,6 +84,17 @@ export async function readEdiDocument(file: string | undefined, notify: (message
 /** Read an X12 interchange as text. */
 export async function readEdiInput(file: string | undefined, notify: (message: string) => void): Promise<string> {
   return (await readEdiDocument(file, notify)).text
+}
+
+/** Whether something was piped or redirected in, for a command that is not going to read it. */
+export function stdinHasContent(): boolean {
+  if (process.stdin.isTTY) return false
+  try {
+    const stat = fstatSync(0)
+    return stat.isFIFO() || stat.isFile()
+  } catch {
+    return false
+  }
 }
 
 /** Read a JSON document as text. */

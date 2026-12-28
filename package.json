@@ -57,7 +57,7 @@
   "oclif": {
     "bin": "tedi",
     "dirname": "tedi",
-    "description": "ʕ·ᴥ·ʔ  Official command-line client for the Tediware platform https://tediware.com.\n\nLook up the X12 reference (x12). Work with your own EDI files (edi). Read and drive your organization's EDI traffic (transaction, result, feed, artifact, partner, trace). Bridge the platform's MCP server to a stdio client (mcp).\n\nBuilt for interactive and scripted use alike:\n\n- Auth: `tedi auth login`, or set TEDI_API_KEY in the environment. The key is never a flag.\n- Exit codes: 0 ran clean, 1 a finding about your input, 2 did not run or cannot be trusted. Never treat 2 as a pass.\n- Locality: `edi obfuscate` never leaves the machine; every command that talks to the server says so in the first line of its help, and local ones say \"Local. Nothing is sent.\".\n- Output: --json on your own data, `--format markdown` for reports and reference pages, no color when piped.",
+    "description": "ʕ·ᴥ·ʔ  Official command-line client for the Tediware platform https://tediware.com.\n\nLook up the X12 reference (x12). Work with your own EDI files (edi). Read and drive your organization's EDI traffic (transaction, result, feed, artifact, partner, trace). Set up partners and make changes live with an agent key (partner save, mapping save, replay, publish, undo). Bridge the platform's MCP server to a stdio client (mcp).\n\nBuilt for interactive and scripted use alike:\n\n- Auth: `tedi auth login`, or set TEDI_API_KEY in the environment. The key is never a flag.\n- Exit codes: 0 ran clean, 1 a finding about your input, 2 did not run or cannot be trusted. Never treat 2 as a pass.\n- Locality: `edi obfuscate` never leaves the machine; every command that talks to the server says so in the first line of its help, and local ones say \"Local. Nothing is sent.\".\n- Output: --json on your own data, `--format markdown` for reports and reference pages, no color when piped.",
     "commands": "./dist/commands",
     "topicSeparator": " ",
     "plugins": [
@@ -85,7 +85,7 @@
         "description": "Read and write local tedi configuration."
       },
       "connection": {
-        "description": "Your SFTP, AS2 and sandbox connections, and the partners on each. Read-only."
+        "description": "Your SFTP, AS2 and sandbox connections, and the partners on each: list, save, test."
       },
       "edi": {
         "description": "Work with your own EDI files: obfuscate personal data locally, or inspect an interchange."
@@ -97,19 +97,19 @@
         "description": "The feed of delivered documents and errors across your organization, oldest first."
       },
       "flow": {
-        "description": "Your flows: status, schedule, and the graph of nodes each runs. Read-only."
+        "description": "Your flows: status, schedule, and the graph of nodes each runs. Turn one on or off."
       },
       "implementation": {
-        "description": "Your own implementations: the schema a mapping targets, the guide, the portable export. Read-only."
+        "description": "Your own implementations: the schema a mapping targets, the guide, the portable export. Copy, edit, or send a guide."
       },
       "mapping": {
-        "description": "Your mappings: what each targets and reads from, its versions, and the transformation. Read-only."
+        "description": "Your mappings: what each targets and reads from, its versions, and the transformation. Save a new version."
       },
       "mcp": {
         "description": "Connect an AI agent to Tediware over the Model Context Protocol."
       },
       "partner": {
-        "description": "Your trading partners: list them, inspect one, submit documents to or from one."
+        "description": "Your trading partners: list them, inspect one, save one, submit documents to or from one."
       },
       "result": {
         "description": "Processing results: one node's work on one document, with its error and artifacts."
@@ -122,6 +122,9 @@
       },
       "transaction": {
         "description": "EDI transactions: the documents sent to and received from partners, with their envelopes and outcomes."
+      },
+      "upload": {
+        "description": "Partner guides sent to Tediware to build implementations from, and how far each is."
       },
       "x12": {
         "description": "Look up the X12 reference standard (segments, elements, transaction sets)."

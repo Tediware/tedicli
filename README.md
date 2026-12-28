@@ -261,7 +261,8 @@ esac
 ## Your data
 
 The data-plane commands read and drive your own organization's traffic. They
-need a standard API key and they all support `--json` for scripting.
+need a standard API key (or a read-only one, to read) and they all support
+`--json` for scripting.
 
 ```bash
 tedi partner list                    # your partners: keys, connections, the sets each takes
@@ -326,13 +327,51 @@ tedi mapping get <id>                # what it targets and reads from, and the t
 tedi mapping get <id> -o map.jsonata # the transformation alone, to edit and diff
 tedi mapping versions <id>           # every version; mapping get --version <n> reads one
 
-tedi implementation list --set 850   # your own implementations (public ones are imported in the app)
+tedi implementation list --set 850   # your own implementations; --public lists Tediware's library
 tedi implementation schema <id>      # the JSON shape a mapping targets
 tedi implementation guide <id> --format markdown -o acme-850.md
 tedi implementation export <id> -o acme-850.json   # one portable JSON document, for version control or a diff
 
 tedi source list              # the shapes you send, and the mappings reading each
 ```
+
+### Changing your setup
+
+These need an agent key, which an admin creates on the **API Keys** page. Its
+level says what it may do: **Read** changes nothing, **Test** saves changes for a
+person to publish, and **Live** also publishes and sends. `tedi whoami` shows the
+level and the partners it may change.
+
+```bash
+tedi implementation list --public --set 850       # is there one for this partner already?
+tedi implementation copy "ACME 850"               # copy it into your account
+tedi implementation upload acme-850.pdf --partner Acme --set 850   # or send the guide, to have one built
+tedi upload list                                  # how far each guide is
+tedi implementation edit <id> GET parts           # read one part at a time, then correct it with PATCH
+
+tedi mapping get <id> -o acme-856.jsonata         # edit the file, then
+tedi mapping save <id> acme-856.jsonata --from-version 4 --note "Weight in pounds"
+tedi mapping save <id> --sample "Two pallets=two-pallets.json"
+
+tedi connection save acme-sftp.json               # a person enters the password in the app
+tedi connection test "Acme SFTP"                  # exit 0 works, 1 does not
+tedi partner save ACME acme.json                  # create a partner or change one
+tedi partner save ACME_TEST --copy-of ACME --name "Acme test copy"   # a copy to test on, with its own sandbox
+
+tedi replay --partner ACME                        # past transactions, live and with the changes; exit 1 on a new error
+tedi publish --partner ACME                       # make this key's changes live
+tedi publish --mapping "Acme 856" --mapping-version 5 --partner ACME --partner GLOBEX
+tedi undo <publish-id>                            # take a publish back
+tedi discard ACME                                 # throw away what is saved and not live
+
+tedi flow on <id>                                 # a partner's first inbound flow starts off
+tedi transaction rerun --partner ACME --failed-since 2h   # after a fix: run what failed again
+tedi archive mapping "Acme 856 old"               # and tedi restore
+```
+
+Settings files hold the arguments of the server's tool of the same name; each
+command's `--help` has an example. A refusal changes nothing, prints why, and
+exits 2.
 
 Every receipt (`partner send`, `partner receive`, `transaction resend`,
 `transaction redeliver`) ends
@@ -375,8 +414,8 @@ Transaction and result lists read newest first.
 
 Tediware hosts a [Model Context Protocol](https://modelcontextprotocol.io) server
 at `https://tediware.com/mcp`. Its tools cover the same ground as this CLI, under
-the same key, rate limits and service terms: interchange inspection, and
-reading and driving your own EDI traffic.
+the same key, rate limits and service terms: interchange inspection, reading and
+driving your own EDI traffic, and with an agent key, changing your setup.
 
 `tedi mcp serve` bridges that server to stdio for agents that launch MCP servers
 as subprocesses, using the key from `tedi auth login` so it never has to be
@@ -400,7 +439,7 @@ others), the entry is the same command:
 
 The bridge forwards every request to the platform and holds no tool logic of its
 own. It answers the `initialize` handshake current hosts still open with, so they
-connect to the platform's newer protocol without knowing it. It needs a standard API key; run `tedi auth login` first, or set
+connect to the platform's newer protocol without knowing it. It needs a standard, read-only or agent key; run `tedi auth login` first, or set
 `TEDI_API_KEY` in the agent's environment. A client that speaks Streamable HTTP
 directly can skip the CLI and connect to `https://tediware.com/mcp` with an
 `Authorization: Key <api_key>` header.

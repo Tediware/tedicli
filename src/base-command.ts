@@ -22,6 +22,9 @@ export interface JsonError {
   error: {
     message: string
     code: string | null
+    /** The server's, when a change was refused. */
+    reason?: string
+    details?: unknown
     suggestions: string[]
     exitCode: number
   }
@@ -143,7 +146,7 @@ export abstract class BaseCommand<T extends typeof Command> extends Command {
    * to stderr.
    */
   protected async catch(err: Error & {exitCode?: number; oclif?: {exit?: number | false}}): Promise<unknown> {
-    if (err instanceof TediError) return this.fail(err.message, err.exitCode, err.suggestions, err.code ?? null)
+    if (err instanceof TediError) return this.fail(err.message, err.exitCode, err.suggestions, err.code ?? null, {reason: err.reason, details: err.details})
     if (err.oclif !== undefined) {
       // oclif 5 types CommandError's exit as number only, but a CLIError can
       // still carry `exit: false` at runtime; super.catch handles both.
@@ -154,9 +157,9 @@ export abstract class BaseCommand<T extends typeof Command> extends Command {
     return this.fail(firstLine(err?.message) || String(err), EXIT_UNUSABLE, [], null)
   }
 
-  private fail(message: string, exitCode: number, suggestions: string[], code: string | null): void {
+  private fail(message: string, exitCode: number, suggestions: string[], code: string | null, more: {reason?: string; details?: unknown} = {}): void {
     if (this.jsonEnabled()) {
-      const body: JsonError = {error: {message, code, suggestions, exitCode}}
+      const body: JsonError = {error: {message, code, ...more, suggestions, exitCode}}
       // Written directly and left to drain: `this.exit()` would call
       // process.exit() under the buffered write. A parse failure never got to
       // mark the command parsed; returning normally would then earn oclif's

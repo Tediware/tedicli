@@ -21,6 +21,10 @@ export default class Whoami extends BaseCommand<typeof Whoami> {
       const id = await client.whoami()
       const label = id.keyLabel ? `'${id.keyLabel}'` : 'unnamed'
       this.log(`${id.organization.name} (scope: ${id.keyScope}, key ${label} ...${cred!.token.slice(-4)})`)
+      if (id.agent) {
+        const {level, allPartners, partners, endsAt} = id.agent
+        this.log(`Agent key: level ${level}, for ${allPartners ? 'all partners' : partners.join(', ') || 'no partner'}${endsAt ? `, until ${endsAt}` : ''}`)
+      }
       // The JSON already carries serviceTermsAccepted; the warning is for a reader.
       if (!id.serviceTermsAccepted && !this.jsonEnabled()) {
         this.warn(

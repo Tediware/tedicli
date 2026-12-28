@@ -33,8 +33,11 @@ export class TediError extends Error {
   readonly exitCode: number
   /** The server's stable machine code, when the failure was its refusal. */
   readonly code?: string
+  /** What the server said beside it, for `--json`. */
+  readonly reason?: string
+  readonly details?: unknown
 
-  constructor(message: string, opts: {suggestions?: string[]; exitCode?: number; code?: string} = {}) {
+  constructor(message: string, opts: {suggestions?: string[]; exitCode?: number; code?: string; reason?: string; details?: unknown} = {}) {
     super(message)
     this.name = 'TediError'
     this.suggestions = opts.suggestions ?? []
@@ -43,6 +46,8 @@ export class TediError extends Error {
     // a defect is the more damaging direction of the two.
     this.exitCode = opts.exitCode ?? EXIT_UNUSABLE
     if (opts.code !== undefined) this.code = opts.code
+    if (opts.reason !== undefined) this.reason = opts.reason
+    if (opts.details !== undefined) this.details = opts.details
   }
 }
 

@@ -44,6 +44,8 @@ import {
 import {bufferedRefusal, Download, downloadIdleTimeoutMs, filenameFromDisposition, openDownload} from './download.js'
 import {fetchWithTimeout, FetchOptions} from './http.js'
 import {
+  AgentReply,
+  AgentTool,
   applyQuery,
   ArtifactDownload,
   ConnectionDetail,
@@ -56,6 +58,11 @@ import {
   FlowDetail,
   FlowListQuery,
   FlowPage,
+  GuideFields,
+  GuideFile,
+  GuideUpload,
+  GuideUploadPage,
+  GuideUploadReceipt,
   ImplementationDetail,
   ImplementationListQuery,
   ImplementationPage,
@@ -186,6 +193,8 @@ export interface Identity {
   keyLabel: string | null
   /** Whether the key's creator has accepted the current service terms. */
   serviceTermsAccepted: boolean
+  /** On an agent key: what it may do, and for which partners. */
+  agent?: {level: string; allPartners: boolean; partners: string[]; canCreatePartners: boolean; endsAt: string | null}
 }
 
 export interface ApiClient {
@@ -236,6 +245,13 @@ export interface ApiClient {
   implementationExport(id: string): Promise<unknown>
   sourceList(query: PageQuery): Promise<SourcePage>
   sourceGet(id: string): Promise<SourceDetail>
+  /** One tool that changes the account, with its own arguments. The caller names the reply's shape. */
+  agentTool<T extends AgentReply>(tool: AgentTool, args: Record<string, unknown>): Promise<T>
+  /** One call on a part of an implementation: `path` is what follows `/platform`. */
+  implementationEdit(method: string, path: string, body?: unknown): Promise<AgentReply>
+  uploadList(query: PageQuery): Promise<GuideUploadPage>
+  uploadGet(id: string): Promise<GuideUpload>
+  guideUpload(file: GuideFile, fields: GuideFields): Promise<GuideUploadReceipt>
 }
 
 export interface ApiClientOptions {
@@ -844,6 +860,76 @@ export class MockApiClient implements ApiClient {
     if (id !== MOCK_SOURCE.id) throw new DataNotFoundError('source', id)
     return {...MOCK_SOURCE, mappings: [{id: 'mock-mapping-2', name: 'Acme 856'}]}
   }
+
+  // --- What an agent key changes. The mock changes nothing and says so. ------
+
+  async agentTool<T extends AgentReply>(tool: AgentTool, args: Record<string, unknown>): Promise<T> {
+    this.requireToken()
+    return {message: `Mock ${tool}: nothing was changed.`, ...MOCK_AGENT_FACTS[tool], received: args} as unknown as T
+  }
+
+  async implementationEdit(method: string, path: string, body?: unknown): Promise<AgentReply> {
+    this.requireToken()
+    return {message: `Mock ${method} ${path}: nothing was changed.`, received: body ?? null}
+  }
+
+  async uploadList(query: PageQuery): Promise<GuideUploadPage> {
+    this.requireToken()
+    return {uploads: [MOCK_UPLOAD].slice(0, query.limit ?? 50), pagination: {hasMore: false, nextCursor: null}}
+  }
+
+  async uploadGet(id: string): Promise<GuideUpload> {
+    this.requireToken()
+    if (id !== MOCK_UPLOAD.id) throw new DataNotFoundError('upload', id)
+    return MOCK_UPLOAD
+  }
+
+  async guideUpload(file: GuideFile, fields: GuideFields): Promise<GuideUploadReceipt> {
+    this.requireToken()
+    return {
+      message: 'Mock upload: nothing was sent.',
+      uploads: [
+        {
+          ...MOCK_UPLOAD,
+          filename: file.name,
+          partnerName: fields.partnerName ?? null,
+          transactionSet: fields.transactionSet ?? null,
+          release: fields.release,
+          note: fields.note ?? null,
+        },
+      ],
+    }
+  }
+}
+
+/** The facts the commands read from a reply, in the shape of a call that went well. */
+const MOCK_AGENT_FACTS: Partial<Record<AgentTool, Record<string, unknown>>> = {
+  connection_test: {outcome: 'passed', trace: 'mock-trace-test'},
+  publish: {published: true, publishId: 'mock-publish-1'},
+  replay: {finished: true, checks: []},
+  transaction_rerun: {
+    rerun: 'mock-rerun-1',
+    counts: {started: 1, delivered: 1, deliveredAgain: 0, stillWithErrors: 0, running: 0, notStarted: 0, skipped: 0},
+    transactions: [],
+    skipped: [],
+    notFound: [],
+    nextFailedSince: null,
+  },
+}
+
+const MOCK_UPLOAD: GuideUpload = {
+  id: 'mock-upload-1',
+  status: 'pending',
+  partnerName: 'Acme Retail',
+  transactionSet: '850',
+  filename: 'acme-850.pdf',
+  note: null,
+  statusNote: null,
+  createdAt: '2026-01-01T12:00:00Z',
+  updatedAt: '2026-01-01T12:00:00Z',
+  sentBy: {type: 'apiKey', id: 'mock-key-1', name: 'Mock agent'},
+  implementation: null,
+  importUrl: null,
 }
 
 // Synthetic development data for the platform surface: fixed ids so tests and
@@ -1404,6 +1490,7 @@ export interface ServerFault {
   message: string
   code?: string
   reason?: string
+  details?: unknown
   /**
    * Where to fetch a body too large to answer inline (a 413 with reason
    * `use_download_url`). A credential: never put it in a message.
@@ -1424,6 +1511,16 @@ export interface ServerFault {
 function detailOf(fault: ServerFault): string {
   return fault.message ? `: ${fault.message.replace(/\s*\.\s*$/, '')}` : ''
 }
+
+/** The `reason` on a 403 that is about what the key may do. */
+const KEY_REFUSALS = new Set([
+  'agent_key_required',
+  'cannot_create_partners',
+  'key_level',
+  'not_allowed',
+  'partner_not_on_key',
+  'read_only_key',
+])
 
 /** Per-request hooks that let one status mapper word errors for each endpoint. */
 interface ErrorContext {
@@ -1454,6 +1551,12 @@ interface ErrorContext {
  * default rather than timing out a large but perfectly good file.
  */
 const INSPECT_TIMEOUT_MS = 60_000
+
+/** The server itself waits up to 10 seconds for a check, a test or a rerun before it answers. */
+const AGENT_TIMEOUT_MS = 60_000
+
+/** A guide can be 20MB, on whatever line the user has. */
+const UPLOAD_TIMEOUT_MS = 300_000
 
 /** Response headers a 200 from `/api/edi/inspect` carries its findings summary in. */
 const FINDINGS_ERRORS_HEADER = 'x-edi-findings-errors'
@@ -1647,8 +1750,9 @@ export class HttpApiClient implements ApiClient {
       const name = err instanceof Error ? err.name : ''
       const whereToLook = this.whereToLook
       if (name === 'TimeoutError' || name === 'AbortError') {
+        const mayHaveArrived = opts.method !== undefined && opts.method !== 'GET'
         throw new TediError(`The Tediware API at ${this.base} did not respond in time.`, {
-          suggestions: ['The server may be busy or unreachable; try again in a moment.', whereToLook],
+          suggestions: [mayHaveArrived ? 'It may have been done all the same. Look before you send it again.' : 'The server may be busy or unreachable; try again in a moment.', whereToLook],
         })
       }
       // Node hides the useful part (ECONNREFUSED, ENOTFOUND) in `cause`.
@@ -1769,10 +1873,11 @@ export class HttpApiClient implements ApiClient {
       const err = body?.error
       if (typeof err === 'string') fault.message = err
       else if (err && typeof err === 'object') {
-        const nested = err as {message?: unknown; code?: unknown; reason?: unknown; downloadUrl?: unknown}
+        const nested = err as {message?: unknown; code?: unknown; reason?: unknown; details?: unknown; downloadUrl?: unknown}
         if (typeof nested.message === 'string') fault.message = nested.message
         if (typeof nested.code === 'string') fault.code = nested.code
         if (typeof nested.reason === 'string') fault.reason = nested.reason
+        if (nested.details !== undefined) fault.details = nested.details
         if (typeof nested.downloadUrl === 'string') fault.downloadUrl = nested.downloadUrl
       }
       if (typeof body?.code === 'string') fault.code = body.code
@@ -1817,15 +1922,23 @@ export class HttpApiClient implements ApiClient {
           code: fault.code,
         })
       }
-      case 401:
+      case 401: {
+        const fault = await this.readFault(res)
+        if (fault.reason === 'api_key_expired') {
+          throw new TediError(fault.message, {code: fault.code, suggestions: ['An admin can set a later end date on the API Keys page, or create another key.']})
+        }
         // A 401 with a key in hand means the server rejected that key (wrong key,
         // or a base URL pointed at a server that doesn't recognize it), which is
         // a different problem from having no key at all. Branch on whether we
         // actually sent one rather than on the (server-worded) body.
         if (this.opts.token) throw new InvalidApiKeyError(this.base)
         throw new NotAuthenticatedError(this.base)
+      }
       case 403: {
         const fault = await this.readFault(res)
+        // What this key may do. The sentence can carry a partner's name, so it
+        // is not searched for words the way the two below are.
+        if (fault.reason && KEY_REFUSALS.has(fault.reason)) throw new TediError(fault.message, {code: fault.code, reason: fault.reason, details: fault.details})
         // Unaccepted service terms and a disabled organization each get their
         // typed error; any other refusal (e.g. a sandbox key on an org-wide
         // data-plane endpoint) is worded by the server, so print that.
@@ -2002,6 +2115,7 @@ export class HttpApiClient implements ApiClient {
       keyScope: raw.keyScope,
       keyLabel: typeof raw.keyLabel === 'string' ? raw.keyLabel : null,
       serviceTermsAccepted: raw.serviceTermsAccepted === true,
+      ...(raw.agent ? {agent: raw.agent} : {}),
     }
   }
 
@@ -2290,6 +2404,7 @@ export class HttpApiClient implements ApiClient {
   async implementationList(query: ImplementationListQuery): Promise<ImplementationPage> {
     const raw = await this.platformList<Partial<ImplementationPage>>('implementations', query, {
       transactionSetIdentifier: query.transactionSetIdentifier,
+      library: query.library,
     })
     return {implementations: raw.implementations ?? [], pagination: paginationOf(raw)}
   }
@@ -2328,6 +2443,48 @@ export class HttpApiClient implements ApiClient {
     return this.platformShow<SourceDetail>('sources', 'source', id)
   }
 
+  // --- What an agent key changes --------------------------------------------
+
+  async agentTool<T extends AgentReply>(tool: AgentTool, args: Record<string, unknown>): Promise<T> {
+    return this.platformJson<T>(`/platform/agent/${tool}`, {
+      method: 'POST',
+      body: args,
+      rejected: agentRefusal,
+      timeoutMs: AGENT_TIMEOUT_MS,
+    })
+  }
+
+  async implementationEdit(method: string, path: string, body?: unknown): Promise<AgentReply> {
+    return this.platformJson<AgentReply>(`/platform${path}`, {
+      method,
+      body,
+      rejected: agentRefusal,
+      timeoutMs: AGENT_TIMEOUT_MS,
+      missing: () => new TediError(`The server has no call ${method} ${path}.`, {suggestions: ['See `tedi implementation edit --help` for the paths it takes.'], code: 'no_route'}),
+    })
+  }
+
+  async uploadList(query: PageQuery): Promise<GuideUploadPage> {
+    const raw = await this.platformList<Partial<GuideUploadPage>>('implementation_uploads', query)
+    return {uploads: raw.uploads ?? [], pagination: paginationOf(raw)}
+  }
+
+  uploadGet(id: string): Promise<GuideUpload> {
+    return this.platformShow<GuideUpload>('implementation_uploads', 'upload', id)
+  }
+
+  async guideUpload(file: GuideFile, fields: GuideFields): Promise<GuideUploadReceipt> {
+    const form = new FormData()
+    for (const [name, value] of Object.entries(fields)) if (value) form.append(name, value)
+    form.append('documents[]', new Blob([new Uint8Array(file.bytes)]), file.name)
+    return this.platformJson<GuideUploadReceipt>('/platform/implementation_uploads', {
+      method: 'POST',
+      form,
+      rejected: agentRefusal,
+      timeoutMs: UPLOAD_TIMEOUT_MS,
+    })
+  }
+
   /** A control-plane list: the shared page query plus the resource's own filters. */
   private platformList<T>(
     path: string,
@@ -2352,11 +2509,12 @@ export class HttpApiClient implements ApiClient {
    */
   private async platformJson<T>(
     path: string | URL,
-    opts: ErrorContext & {method?: string; body?: unknown} = {},
+    opts: ErrorContext & {method?: string; body?: unknown; form?: FormData; timeoutMs?: number} = {},
   ): Promise<T> {
     if (!this.opts.token) throw new NotAuthenticatedError(this.base)
     const url = typeof path === 'string' ? `${this.base}${path}` : path
-    const fetchOpts: FetchOptions = {headers: this.headers(), method: opts.method}
+    const fetchOpts: FetchOptions = {headers: this.headers(), method: opts.method, timeoutMs: opts.timeoutMs}
+    if (opts.form) fetchOpts.body = opts.form
     if (opts.body !== undefined) {
       fetchOpts.headers = this.headers({'content-type': 'application/json'})
       fetchOpts.body = JSON.stringify(opts.body)
@@ -2406,6 +2564,17 @@ function submissionRefusal(fault: ServerFault): TediError {
   }
   if (fault.code === 'invalid_parameter') return parameterRefusal(fault)
   return new TediError(fault.message || `The submission was refused (HTTP ${fault.status}).`, {code: fault.code})
+}
+
+/**
+ * A refusal of a change. The server's sentence says what was wrong and what to
+ * do about it, so it is printed as it is. Nothing was changed: "could not run".
+ */
+function agentRefusal(fault: ServerFault): TediError {
+  if (fault.status === 413 && !fault.json) {
+    return new TediError('The file is too large to send.', {suggestions: ['Send a smaller file, or add it on the upload page in the Tediware app.']})
+  }
+  return new TediError(fault.message || `The request was refused (HTTP ${fault.status}).`, {code: fault.code, reason: fault.reason, details: fault.details})
 }
 
 /**

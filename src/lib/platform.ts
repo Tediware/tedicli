@@ -492,8 +492,21 @@ export interface PartnerDetail {
   errorWebhook: PartnerWebhook | null
   transactionSets: PartnerTransactionSet[]
   flows: PartnerFlow[]
+  /** Saved changes that are not live. Absent from a server that predates them. */
+  draft?: PartnerDraft | null
   createdAt?: string
   updatedAt?: string
+}
+
+export interface PartnerDraft {
+  changes: {
+    number: number
+    label: string
+    author: {type: string; name: string} | null
+    savedAt: string
+    conflict: unknown
+  }[]
+  check: {status: string} | null
 }
 
 /** An artifact on a trace, labelled with the result and node that produced it. */
@@ -726,6 +739,8 @@ export interface ImplementationSummary {
 
 export interface ImplementationListQuery extends PageQuery {
   transactionSetIdentifier?: string
+  /** `public` lists Tediware's library in place of the organization's own. Needs a transaction set. */
+  library?: 'public'
 }
 
 export interface ImplementationPage extends Paged {
@@ -737,6 +752,102 @@ export interface ImplementationDetail extends ImplementationSummary {
   tags: string[]
   mappings: NamedRef[]
   partners: PartnerRef[]
+}
+
+/**
+ * The tools that change an account, each at `POST /platform/agent/<tool>` with
+ * the tool's own arguments as the body. They answer only to an agent key.
+ */
+export type AgentTool =
+  | 'archive'
+  | 'connection_save'
+  | 'connection_test'
+  | 'discard'
+  | 'implementation_copy'
+  | 'mapping_save'
+  | 'partner_save'
+  | 'publish'
+  | 'replay'
+  | 'transaction_rerun'
+  | 'undo'
+
+/** What every one of them answers: a message for the reader, beside the facts it was made from. */
+export interface AgentReply {
+  message: string
+  [field: string]: unknown
+}
+
+export interface PublishReply extends AgentReply {
+  /** False with a Test key: the changes wait for a person. */
+  published: boolean
+  publishId?: string
+}
+
+export interface ReplayReply extends AgentReply {
+  /** Absent when one transaction of an earlier check was asked for. */
+  finished?: boolean
+  checks?: {
+    id: string
+    status: string
+    result?: {
+      sets: {found: number; tried: number; nowErrors: number}[]
+      files?: {lost: number} | null
+      stoppedBy?: string | null
+    } | null
+  }[]
+}
+
+export interface ConnectionTestReply extends AgentReply {
+  outcome: 'passed' | 'failed' | 'running'
+  trace: string
+}
+
+export interface RerunReply extends AgentReply {
+  /** The id to ask with later; null when nothing ran. */
+  rerun: string | null
+  counts: {started: number; stillWithErrors: number; running: number; notStarted: number; skipped: number; [name: string]: number}
+  transactions: unknown[]
+  skipped: unknown[]
+  notFound: string[]
+  nextFailedSince: string | null
+}
+
+/** A partner's guide sent to Tediware, and how far the implementation is. */
+export interface GuideUpload {
+  id: string
+  status: string
+  partnerName: string | null
+  transactionSet: string | null
+  release?: string
+  filename?: string
+  note: string | null
+  statusNote: string | null
+  createdAt: string
+  updatedAt: string
+  sentBy: {type: string; id: string; name: string} | null
+  implementation: NamedRef | null
+  importUrl: string | null
+}
+
+export interface GuideUploadPage extends Paged {
+  uploads: GuideUpload[]
+}
+
+export interface GuideUploadReceipt {
+  message: string
+  uploads: GuideUpload[]
+}
+
+export interface GuideFile {
+  name: string
+  bytes: Buffer
+}
+
+export interface GuideFields {
+  partnerName?: string
+  transactionSet?: string
+  release?: string
+  note?: string
 }
 
 /**

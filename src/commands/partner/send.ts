@@ -5,30 +5,12 @@ import {PartnerSendReceipt, TraceDetail, UsageIndicator} from '../../lib/platfor
 import {EXIT_DEFECT, TediError} from '../../lib/errors.js'
 import {readJsonInput} from '../../lib/edi-input.js'
 import {errorLines} from '../../lib/render.js'
-
-/** How often `--wait` polls, and for how long. */
-export const WAIT_INTERVAL_MS = 2000
-export const WAIT_TIMEOUT_MS = 60_000
-
-/**
- * The timing `--wait` runs with. The defaults above are what `--help`
- * documents; TEDI_WAIT_INTERVAL_MS and TEDI_WAIT_TIMEOUT_MS override them so
- * the timeout path is testable without a minute of polling.
- */
-export function waitTiming(): {intervalMs: number; timeoutMs: number} {
-  const fromEnv = (name: string, fallback: number) => {
-    const n = Number(process.env[name])
-    return Number.isFinite(n) && n > 0 ? n : fallback
-  }
-  return {intervalMs: fromEnv('TEDI_WAIT_INTERVAL_MS', WAIT_INTERVAL_MS), timeoutMs: fromEnv('TEDI_WAIT_TIMEOUT_MS', WAIT_TIMEOUT_MS)}
-}
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+import {sleep, WAIT_INTERVAL_MS, WAIT_TIMEOUT_MS, waitTiming} from '../../lib/wait.js'
 
 export default class PartnerSend extends PlatformCommand<typeof PartnerSend> {
   static summary = 'Submit your own JSON document for outbound EDI generation and delivery to a partner.'
 
-  static description = `Sends the document to the Tediware server, which generates the EDI and delivers it; a standard API key is required.
+  static description = `Sends the document to the Tediware server, which generates the EDI and delivers it; a standard API key or a Live agent key is required.
 
 The receipt means the document was accepted and queued. Validation and delivery run afterwards, so a document the partner's implementation refuses still gets a receipt and then an error on its trace. Pass --wait to poll the trace to its end and exit 1 on an error.`
 

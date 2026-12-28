@@ -7,7 +7,7 @@ import {readEdiInput} from '../../lib/edi-input.js'
 export default class PartnerReceive extends PlatformCommand<typeof PartnerReceive> {
   static summary = "Hand the platform a raw EDI document from a partner, running the partner's inbound flow."
 
-  static description = `Sends the document to the Tediware server, which processes it as if it had arrived over SFTP or AS2; a standard API key is required.
+  static description = `Sends the document to the Tediware server, which processes it as if it had arrived over SFTP or AS2; a standard API key or a Live agent key is required.
 
 A document already received (same sender, same interchange control number) is accepted again and processed again, and a 997 is re-issued when the partner expects one. Once it is processed, 'tedi transaction get' and 'tedi trace' name the earlier transaction. A file missing its SE, GE or IEA trailers is refused before anything runs.`
 

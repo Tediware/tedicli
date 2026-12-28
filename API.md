@@ -670,10 +670,11 @@ one follows. Three rules hold it together:
   implementation is attached, whether the connection is provisioned. There is
   no server-side `ready` boolean; the CLI derives its `READY` column from
   these, and a different client is free to derive something else. The flow
-  reasons name the step and where it lives ("no outbound flow (build it in
-  the app)", "outbound flow pending (activate it in the app)"), because a
-  flow is built and activated only in the app and an integrator reading the
-  CLI has no other way to learn that.
+  reasons name the step ("no outbound flow (publish the partner)", "outbound
+  flow pending (turn it on)"), which is done in the app or with an agent key.
+- **`draft` is what is saved and not live**, or `null`. Everything else in the
+  show is what is live. `partner get` lists its changes by number, which is what
+  `--change` takes on `publish`, `replay` and `discard`.
 
 A list row carries `id`, `key`, `name`, `connection: {id, name, kind} | null`,
 `inboundSets: [codes]`, `outboundSets: [codes]`, and
@@ -727,7 +728,7 @@ GET /platform/sources [/:id]
 
 The rest of the read-only control plane, on the partner pattern: compact list
 rows, a show that embeds related objects with their ids, raw facts, the shared
-cursor, secrets absent, standard key only. Ids are the identifiers everywhere;
+cursor, secrets absent, every key but a sandbox one. Ids are the identifiers everywhere;
 a partner key is a list filter (`partner=`) and never a path segment. Every
 resource that points at another returns `{id, name}` (`{id, key, name}` for a
 partner), and every resource lists what points at it: a connection its
@@ -771,9 +772,10 @@ the `current` shape, which is what `--version` on `mapping get` prints and
 what `--json` emits there. `current.versionNumber` is `null` on a mapping
 saved before versions existed.
 
-Implementations cover the organization's own only. A public implementation
-(the shared catalogue) is a 404 on every representation here; importing one is
-done in the app, after which it is the organization's copy with
+Implementations cover the organization's own. `library=public` with a
+`transactionSetIdentifier` lists the shared catalogue by name instead. A public
+implementation is a 404 on every representation here; `implementation copy`, or
+an import in the app, makes it the organization's copy with
 `sourceImplementation` recording the origin. `schema` is the JSON schema
 (draft 2020-12) a mapping targets, returned as JSON. `guide` is presentation
 only, like the reference: `?variant=console` (default, `text/plain`) or
@@ -872,7 +874,7 @@ and an unresolved `jsonPath` are both `404 not_found`, and the message says
 which: the first adds that results are kept for 45 days, the second names the
 path. The CLI prints that sentence rather than its own. Past 128 MB the
 payload is not answered inline: see "Large downloads". The MCP
-`result_payload` tool refuses over 256 KB and points at this endpoint.
+`content_get` tool refuses over 256 KB and points at this endpoint.
 
 Backs `tedi result payload <id>` (`--json-path`, `--keys-only`).
 
@@ -1248,6 +1250,61 @@ The submitted bytes are stored as an `input` artifact on the entry node's
 result, as an SFTP fetch already did, so a document pushed in over HTTP can be
 re-inspected or replayed.
 
+### Changes, with an agent key
+
+```
+POST /platform/agent/:tool
+GET|POST|PATCH|DELETE /platform/implementations/:id/{parts|segments|loops|elements|components|conditions}[/:part]
+GET /platform/implementation_uploads [/:id]
+POST /platform/implementation_uploads        multipart
+```
+
+These exist for the CLI and the MCP server. They are left out of the public API
+docs and may change with either.
+
+`:tool` is `partner_save`, `mapping_save`, `connection_save`, `connection_test`,
+`implementation_copy`, `replay`, `publish`, `discard`, `undo`, `archive` or
+`transaction_rerun`: the MCP tool of the same name, whose input schema in
+`tools/list` is the body's contract. The CLI passes a settings file through
+without checking its fields. The answer is always `{message, ...facts}`. The
+message is written for the reader and is printed as it is; the CLI branches on
+these facts only:
+
+```
+publish            published (false: a Test key, so a person publishes), publishId
+replay             finished, checks[].{id, status, result.stoppedBy,
+                   result.files.lost, result.sets[].{tried, nowErrors}}
+connection_test    outcome (passed | failed | running), trace
+transaction_rerun  rerun, counts, skipped, notFound, nextFailedSince
+```
+
+`replay` and `transaction_rerun` wait up to 10 seconds. After that the CLI asks
+again by id (`{checks: [...]}`, `{rerun: id}`), which starts nothing.
+
+An implementation's parts are read by any key. The calls and their fields are
+those of the `implementation_edit` tool.
+
+An upload is one request for each file, since a request is limited to 25MB:
+`documents[]`, and optionally `partnerName`, `transactionSet`, `release` and
+`note`. The flags of `tedi implementation upload` must keep the names the
+`guide_upload` tool prints: `--partner`, `--set`, `--release`, `--note`.
+
+```
+403  forbidden   what the key may not do; reason: agent_key_required, key_level,
+                 partner_not_on_key, cannot_create_partners, read_only_key, not_allowed
+422  refused     nothing was changed; reason names why, and details may list what is in the way
+400  bad_request the arguments do not fit the tool
+401  unauthorized with reason api_key_expired: the key's end date has passed
+```
+
+All of them exit `2` with the server's sentence, and `--json` carries `reason` and
+`details` beside `code`. The change endpoints share one
+rate limit per key, below the one for reads.
+
+Backs `tedi partner save`, `mapping save`, `connection save|test`,
+`implementation copy|edit|upload`, `upload list|get`, `replay`, `publish`,
+`discard`, `undo`, `archive`, `restore`, `flow on|off` and `transaction rerun`.
+
 ### Suggestions
 
 `POST /platform/suggestions` takes
@@ -1372,8 +1429,8 @@ notification is dropped with a note on stderr, since a notification must not be
 answered and the server refuses them. Stdout carries MCP messages only.
 
 **Presentation-only tools.** The server has no X12 dictionary tools.
-`implementation_guide` answers with one Markdown text block, declares no
-`outputSchema`, and returns no `structuredContent`; the server strips the field
+`config_get` with `view: "guide"` answers with one Markdown text block and no
+`structuredContent`; the server strips the field
 rather than trusting the tool, and the bridge must never add a structured
 rendering of that text. `x12_releases` is structured (a version index, not
 dictionary content), `edi_inspect` carries its findings counters beside the
@@ -1406,8 +1463,8 @@ Three further rules the validator applies:
 - A `limit` outside 1 to 100 is an error rather than a silent clamp, since the
   description already promised that range.
 
-The tool list adds `partner_list`, `partner_get` and `trace_get`, mirroring the
-endpoints above.
+`config_list` and `config_get` read every kind of configuration, and `trace_get`
+one run, mirroring the endpoints above.
 
 Two response details worth knowing. The `content[0].text` block beside
 `structuredContent` is now a one-line summary (record kind, id, status) rather
@@ -1418,11 +1475,8 @@ faulted" rather than `-32002 upstream_error`, which reads as "server down".
 
 ## Not available yet (do not build against)
 
-- Control-plane writes. Every configuration resource is readable (see
-  Configuration); creating or changing any of it stays in the application.
-  Node configuration bodies are not readable either: a flow's show carries
-  node identities and edges only. There is no `control` scope yet; the reads
-  sit under `standard`, and nothing here forecloses adding one.
-- Public (catalogue) implementations, and importing one through the API.
+- Node configuration bodies: a flow's show carries node identities and edges
+  only.
+- A partner's publish history. `config_get` with `history: true` has it over MCP.
 - The JSON `index`/`show`, `search`, and `favourites` actions under the
   reference namespace are web-app internals; the CLI does not use them.

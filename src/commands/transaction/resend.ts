@@ -7,7 +7,7 @@ export default class TransactionResend extends PlatformCommand<typeof Transactio
   static summary = 'Re-deliver a past outbound transaction byte-for-byte, original control numbers preserved.'
 
   static description =
-    "Asks the Tediware server to put the stored document on the partner's wire again; a standard API key is required. The resend is queued, and its delivery appears on the same trace as the original, marked as a resend."
+    "Asks the Tediware server to put the stored document on the partner's wire again; a standard API key or a Live agent key is required. The resend is queued, and its delivery appears on the same trace as the original, marked as a resend."
 
   static examples = ['<%= config.bin %> transaction resend 8f14e45f-...']
 

@@ -7,7 +7,7 @@ export default class TransactionRedeliver extends PlatformCommand<typeof Transac
   static summary = 'Deliver a past inbound transaction to its destination again, without re-submitting the EDI.'
 
   static description =
-    "Asks the Tediware server to repeat the inbound delivery (your webhook, or an upload) from the stored result; a standard API key is required. Nothing is re-parsed and no new transaction is created. The webhook body carries the same resultId as before, so a receiver that already processed it can skip it. The redelivery is queued, and appears on the same trace as the original, marked as a resend."
+    "Asks the Tediware server to repeat the inbound delivery (your webhook, or an upload) from the stored result; a standard API key or a Live agent key is required. Nothing is re-parsed and no new transaction is created. The webhook body carries the same resultId as before, so a receiver that already processed it can skip it. The redelivery is queued, and appears on the same trace as the original, marked as a resend."
 
   static examples = ['<%= config.bin %> transaction redeliver 8f14e45f-...']
 
